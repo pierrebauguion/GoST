@@ -1,0 +1,632 @@
+{
+"25fv47": {
+"status": "Optimal",
+"obj": 5501.84588828675,
+"set": "netlib"
+},
+"80bau3b": {
+"status": "Optimal",
+"obj": 987224.1924090902,
+"set": "netlib"
+},
+"adlittle": {
+"status": "Optimal",
+"obj": 225494.9631623804,
+"set": "netlib"
+},
+"afiro": {
+"status": "Optimal",
+"obj": -464.75314285714285,
+"set": "netlib"
+},
+"agg": {
+"status": "Optimal",
+"obj": -35991767.2865765,
+"set": "netlib"
+},
+"agg2": {
+"status": "Optimal",
+"obj": -20239252.35597711,
+"set": "netlib"
+},
+"agg3": {
+"status": "Optimal",
+"obj": 10312115.93508922,
+"set": "netlib"
+},
+"bandm": {
+"status": "Optimal",
+"obj": -158.62801845012083,
+"set": "netlib"
+},
+"beaconfd": {
+"status": "Optimal",
+"obj": 33592.4858072,
+"set": "netlib"
+},
+"blend": {
+"status": "Optimal",
+"obj": -30.812149845828213,
+"set": "netlib"
+},
+"bnl1": {
+"status": "Optimal",
+"obj": 1977.6295615228892,
+"set": "netlib"
+},
+"bnl2": {
+"status": "Optimal",
+"obj": 1811.2365403585454,
+"set": "netlib"
+},
+"boeing1": {
+"status": "Optimal",
+"obj": -335.21356750712664,
+"set": "netlib"
+},
+"boeing2": {
+"status": "Optimal",
+"obj": -315.0187280152029,
+"set": "netlib"
+},
+"bore3d": {
+"status": "Optimal",
+"obj": 1373.0803942084929,
+"set": "netlib"
+},
+"brandy": {
+"status": "Optimal",
+"obj": 1518.5098964881279,
+"set": "netlib"
+},
+"capri": {
+"status": "Optimal",
+"obj": 2690.0129137681583,
+"set": "netlib"
+},
+"cycle": {
+"status": "Optimal",
+"obj": -5.226393024894102,
+"set": "netlib"
+},
+"czprob": {
+"status": "Optimal",
+"obj": 2185196.6988565773,
+"set": "netlib"
+},
+"d2q06c": {
+"status": "Optimal",
+"obj": 122784.21081418949,
+"set": "netlib"
+},
+"d6cube": {
+"status": "Optimal",
+"obj": 315.49166666666684,
+"set": "netlib"
+},
+"degen2": {
+"status": "Optimal",
+"obj": -1435.1779999999999,
+"set": "netlib"
+},
+"degen3": {
+"status": "Optimal",
+"obj": -987.294,
+"set": "netlib"
+},
+"dfl001": {
+"status": "Optimal",
+"obj": 11266396.046671394,
+"set": "netlib"
+},
+"e226": {
+"status": "Optimal",
+"obj": -11.638929066370553,
+"set": "netlib"
+},
+"etamacro": {
+"status": "Optimal",
+"obj": -755.7152333005279,
+"set": "netlib"
+},
+"fffff800": {
+"status": "Optimal",
+"obj": 555679.5648174963,
+"set": "netlib"
+},
+"finnis": {
+"status": "Optimal",
+"obj": 172791.06559561158,
+"set": "netlib"
+},
+"fit1d": {
+"status": "Optimal",
+"obj": -9146.378092420926,
+"set": "netlib"
+},
+"fit1p": {
+"status": "Optimal",
+"obj": 9146.378092420926,
+"set": "netlib"
+},
+"fit2d": {
+"status": "Optimal",
+"obj": -68464.29329383207,
+"set": "netlib"
+},
+"fit2p": {
+"status": "Optimal",
+"obj": 68464.29329383207,
+"set": "netlib"
+},
+"forplan": {
+"status": "Optimal",
+"obj": -664.218961272205,
+"set": "netlib"
+},
+"ganges": {
+"status": "Optimal",
+"obj": -109585.73612927792,
+"set": "netlib"
+},
+"gfrd-pnc": {
+"status": "Optimal",
+"obj": 6902235.999548809,
+"set": "netlib"
+},
+"greenbea": {
+"status": "Optimal",
+"obj": -72555248.12984587,
+"set": "netlib"
+},
+"greenbeb": {
+"status": "Optimal",
+"obj": -4302260.261206587,
+"set": "netlib"
+},
+"grow15": {
+"status": "Optimal",
+"obj": -106870941.29357532,
+"set": "netlib"
+},
+"grow22": {
+"status": "Optimal",
+"obj": -160834336.4825629,
+"set": "netlib"
+},
+"grow7": {
+"status": "Optimal",
+"obj": -47787811.814711496,
+"set": "netlib"
+},
+"israel": {
+"status": "Optimal",
+"obj": -896644.8218630457,
+"set": "netlib"
+},
+"kb2": {
+"status": "Optimal",
+"obj": -1749.9001299062056,
+"set": "netlib"
+},
+"lotfi": {
+"status": "Optimal",
+"obj": -25.264706061880002,
+"set": "netlib"
+},
+"maros-r7": {
+"status": "Optimal",
+"obj": 1497185.1664796437,
+"set": "netlib"
+},
+"maros": {
+"status": "Optimal",
+"obj": -58063.7437011259,
+"set": "netlib"
+},
+"modszk1": {
+"status": "Optimal",
+"obj": 320.6197290643366,
+"set": "netlib"
+},
+"nesm": {
+"status": "Optimal",
+"obj": 14076036.487562723,
+"set": "netlib"
+},
+"perold": {
+"status": "Optimal",
+"obj": -9380.755278235376,
+"set": "netlib"
+},
+"pilot": {
+"status": "Optimal",
+"obj": -557.4897292744101,
+"set": "netlib"
+},
+"pilot4": {
+"status": "Optimal",
+"obj": -2581.139258883884,
+"set": "netlib"
+},
+"pilot87": {
+"status": "Optimal",
+"obj": 301.71034733310665,
+"set": "netlib"
+},
+"pilotnov": {
+"status": "Optimal",
+"obj": -4497.2761882188715,
+"set": "netlib"
+},
+"recipe": {
+"status": "Optimal",
+"obj": -266.616,
+"set": "netlib"
+},
+"sc105": {
+"status": "Optimal",
+"obj": -52.20206121170723,
+"set": "netlib"
+},
+"sc205": {
+"status": "Optimal",
+"obj": -52.20206121170721,
+"set": "netlib"
+},
+"sc50a": {
+"status": "Optimal",
+"obj": -64.5750770585645,
+"set": "netlib"
+},
+"sc50b": {
+"status": "Optimal",
+"obj": -69.99999999999999,
+"set": "netlib"
+},
+"scagr25": {
+"status": "Optimal",
+"obj": -14753433.060768519,
+"set": "netlib"
+},
+"scagr7": {
+"status": "Optimal",
+"obj": -2331389.8243309837,
+"set": "netlib"
+},
+"scfxm1": {
+"status": "Optimal",
+"obj": 18416.759028348948,
+"set": "netlib"
+},
+"scfxm2": {
+"status": "Optimal",
+"obj": 36660.261564998815,
+"set": "netlib"
+},
+"scfxm3": {
+"status": "Optimal",
+"obj": 54901.25454975146,
+"set": "netlib"
+},
+"scorpion": {
+"status": "Optimal",
+"obj": 1878.1248227381068,
+"set": "netlib"
+},
+"scrs8": {
+"status": "Optimal",
+"obj": 904.2969538007912,
+"set": "netlib"
+},
+"scsd1": {
+"status": "Optimal",
+"obj": 8.666666674333364,
+"set": "netlib"
+},
+"scsd6": {
+"status": "Optimal",
+"obj": 50.5000000782623,
+"set": "netlib"
+},
+"scsd8": {
+"status": "Optimal",
+"obj": 904.9999999254645,
+"set": "netlib"
+},
+"sctap1": {
+"status": "Optimal",
+"obj": 1412.25,
+"set": "netlib"
+},
+"sctap2": {
+"status": "Optimal",
+"obj": 1724.807142857143,
+"set": "netlib"
+},
+"sctap3": {
+"status": "Optimal",
+"obj": 1424.0,
+"set": "netlib"
+},
+"seba": {
+"status": "Optimal",
+"obj": 15711.6,
+"set": "netlib"
+},
+"share1b": {
+"status": "Optimal",
+"obj": -76589.3185791857,
+"set": "netlib"
+},
+"share2b": {
+"status": "Optimal",
+"obj": -415.73224074141945,
+"set": "netlib"
+},
+"shell": {
+"status": "Optimal",
+"obj": 1208825346.0,
+"set": "netlib"
+},
+"ship04l": {
+"status": "Optimal",
+"obj": 1793324.5379703557,
+"set": "netlib"
+},
+"ship04s": {
+"status": "Optimal",
+"obj": 1798714.700445392,
+"set": "netlib"
+},
+"ship08l": {
+"status": "Optimal",
+"obj": 1909055.2113891314,
+"set": "netlib"
+},
+"ship08s": {
+"status": "Optimal",
+"obj": 1920098.2105346199,
+"set": "netlib"
+},
+"ship12l": {
+"status": "Optimal",
+"obj": 1470187.919329265,
+"set": "netlib"
+},
+"ship12s": {
+"status": "Optimal",
+"obj": 1489236.1344061294,
+"set": "netlib"
+},
+"sierra": {
+"status": "Optimal",
+"obj": 15394362.183631929,
+"set": "netlib"
+},
+"stair": {
+"status": "Optimal",
+"obj": -251.26695119296335,
+"set": "netlib"
+},
+"standata": {
+"status": "Optimal",
+"obj": 1257.6995,
+"set": "netlib"
+},
+"standgub": {
+"status": "Optimal",
+"obj": 1257.6995,
+"set": "netlib"
+},
+"standmps": {
+"status": "Optimal",
+"obj": 1406.0175,
+"set": "netlib"
+},
+"stocfor1": {
+"status": "Optimal",
+"obj": -41131.976219436416,
+"set": "netlib"
+},
+"stocfor2": {
+"status": "Optimal",
+"obj": -39024.40853788204,
+"set": "netlib"
+},
+"tuff": {
+"status": "Optimal",
+"obj": 0.29214776509361273,
+"set": "netlib"
+},
+"vtpbase": {
+"status": "Optimal",
+"obj": 129831.46246136137,
+"set": "netlib"
+},
+"wood1p": {
+"status": "Optimal",
+"obj": 1.4429024115734088,
+"set": "netlib"
+},
+"woodw": {
+"status": "Optimal",
+"obj": 1.3044763330842295,
+"set": "netlib"
+},
+"10teams": {
+"status": "Optimal",
+"obj": 917.0000000000001,
+"set": "miplib"
+},
+"air03": {
+"status": "Optimal",
+"obj": 338864.25,
+"set": "miplib"
+},
+"bell3a": {
+"status": "Optimal",
+"obj": 862578.6434916484,
+"set": "miplib"
+},
+"bell5": {
+"status": "Optimal",
+"obj": 8608417.946508028,
+"set": "miplib"
+},
+"blend2": {
+"status": "Optimal",
+"obj": 6.915675114009087,
+"set": "miplib"
+},
+"dcmulti": {
+"status": "Optimal",
+"obj": 183975.53969317523,
+"set": "miplib"
+},
+"egout": {
+"status": "Optimal",
+"obj": 149.58876622009572,
+"set": "miplib"
+},
+"enigma": {
+"status": "Optimal",
+"obj": 0.0,
+"set": "miplib"
+},
+"exmip1": {
+"status": "Optimal",
+"obj": 3.236842105263158,
+"set": "miplib"
+},
+"fiber": {
+"status": "Optimal",
+"obj": 156082.5175925926,
+"set": "miplib"
+},
+"fixnet6": {
+"status": "Optimal",
+"obj": 1200.884,
+"set": "miplib"
+},
+"flugpl": {
+"status": "Optimal",
+"obj": 1167185.7255923206,
+"set": "miplib"
+},
+"galenet": {
+"status": "Infeasible",
+"obj": 0.0,
+"set": "miplib"
+},
+"gesa2": {
+"status": "Optimal",
+"obj": 25476489.678122625,
+"set": "miplib"
+},
+"gt2": {
+"status": "Optimal",
+"obj": 13460.233074411895,
+"set": "miplib"
+},
+"khb05250": {
+"status": "Optimal",
+"obj": 95919464.0,
+"set": "miplib"
+},
+"lseu": {
+"status": "Optimal",
+"obj": 834.6823529411765,
+"set": "miplib"
+},
+"markshare1": {
+"status": "Optimal",
+"obj": 0.0,
+"set": "miplib"
+},
+"markshare2": {
+"status": "Optimal",
+"obj": 0.0,
+"set": "miplib"
+},
+"mas76": {
+"status": "Optimal",
+"obj": 38893.90364052266,
+"set": "miplib"
+},
+"misc03": {
+"status": "Optimal",
+"obj": 1910.0,
+"set": "miplib"
+},
+"misc07": {
+"status": "Optimal",
+"obj": 1415.0,
+"set": "miplib"
+},
+"mod008": {
+"status": "Optimal",
+"obj": 290.9310727149688,
+"set": "miplib"
+},
+"nw460": {
+"status": "Optimal",
+"obj": -225.68951787852197,
+"set": "miplib"
+},
+"p0033": {
+"status": "Optimal",
+"obj": 2520.5717391304347,
+"set": "miplib"
+},
+"p0201": {
+"status": "Optimal",
+"obj": 6875.0,
+"set": "miplib"
+},
+"p0282": {
+"status": "Optimal",
+"obj": 176867.5033491131,
+"set": "miplib"
+},
+"p0548": {
+"status": "Optimal",
+"obj": 315.2549019607843,
+"set": "miplib"
+},
+"p2756": {
+"status": "Optimal",
+"obj": 2688.75,
+"set": "miplib"
+},
+"pk1": {
+"status": "Optimal",
+"obj": 0.0,
+"set": "miplib"
+},
+"qnet1": {
+"status": "Optimal",
+"obj": 14274.102667094432,
+"set": "miplib"
+},
+"rgn": {
+"status": "Optimal",
+"obj": 48.79999855999998,
+"set": "miplib"
+},
+"stein27": {
+"status": "Optimal",
+"obj": 13.0,
+"set": "miplib"
+},
+"vpm1": {
+"status": "Optimal",
+"obj": 15.416666666666666,
+"set": "miplib"
+},
+"vpm2": {
+"status": "Optimal",
+"obj": 9.889264597191428,
+"set": "miplib"
+}
+}
