@@ -39,6 +39,9 @@
 //	go run ./examples/steinertsp           # random instance (80 nodes)
 //	go run ./examples/steinertsp evreux    # real warehouse network and pick lists (evreux.go)
 //	go run ./examples/steinertsp evreux-all  # all the pick lists of a week, whole warehouse (evreux_all.go)
+//
+// Generated files (HTML pages, CSV) go to examples/steinertsp/output when
+// run from the repository root, to the current folder otherwise.
 package main
 
 import (
@@ -46,6 +49,7 @@ import (
 	"math"
 	"math/rand"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -484,7 +488,7 @@ func evreux() {
 	}
 
 	// Drawing of the network and of both tours (open the file in a browser).
-	const out = "evreux_graph.html"
+	out := outputPath("evreux_graph.html")
 	// The layout ignores the depot: it is a merge of several cart points
 	// linked to almost every aisle, so its arcs would act as shortcuts and
 	// pull the whole picture around it. It is then placed at the centre of
@@ -739,10 +743,24 @@ func evreuxSideAware() {
 			actual, opt, actual-opt, 100*(actual-opt)/actual)
 		views = append(views, tourView{name: pl.name, req: req, opt: optWalk, actual: actualWalk, optLen: math.Round(opt), actLen: math.Round(actual)})
 	}
-	const plan = "evreux_plan.html"
+	plan := outputPath("evreux_plan.html")
 	if err := writePlanHTML(plan, g, views); err != nil {
 		fmt.Println("cannot write the plan:", err)
 		return
 	}
 	fmt.Println("floor plan written to", plan)
+}
+
+// outputPath returns where a generated file is written: in
+// examples/steinertsp/output (created if needed) when the program runs from
+// the repository root, in the current folder otherwise.
+func outputPath(name string) string {
+	const dir = "examples/steinertsp"
+	if st, err := os.Stat(dir); err == nil && st.IsDir() {
+		out := filepath.Join(dir, "output")
+		if os.MkdirAll(out, 0o755) == nil {
+			return filepath.Join(out, name)
+		}
+	}
+	return name
 }

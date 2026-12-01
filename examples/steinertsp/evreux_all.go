@@ -39,7 +39,8 @@ package main
 // otherwise a GoST MIP (assignment + subtour constraints generated lazily
 // and as user cuts, recorded order given as MIP start).
 //
-// Outputs evreux_all_results.csv (one row per list) and a summary.
+// Outputs evreux_all_results.csv (one row per list), evreux_all_plan.html and
+// a summary (see outputPath for where the files go).
 
 import (
 	"bufio"
@@ -818,7 +819,8 @@ func evreuxAll(path string) {
 	wg.Wait()
 
 	// --- CSV -------------------------------------------------------------------
-	f, err := os.Create("evreux_all_results.csv")
+	csvPath := outputPath("evreux_all_results.csv")
+	f, err := os.Create(csvPath)
 	if err != nil {
 		panic(err)
 	}
@@ -870,8 +872,9 @@ func evreuxAll(path string) {
 	fmt.Printf("already optimal: %d (%.1f %%), median saving %.1f %%, p90 %.1f %%; MIP solves %d (%d not proven optimal)\n",
 		nOpt, 100*float64(nOpt)/float64(n), pcts[len(pcts)/2], pcts[len(pcts)*9/10], nMIP, nGap)
 	// --- Floor plan with the most improved lists ----------------------------------
-	if err := writeAllPlanHTML("evreux_all_plan.html", w, pickShowcase(results)); err != nil {
+	htmlPath := outputPath("evreux_all_plan.html")
+	if err := writeAllPlanHTML(htmlPath, w, pickShowcase(results)); err != nil {
 		panic(err)
 	}
-	fmt.Printf("results in evreux_all_results.csv and evreux_all_plan.html, total time %v\n", time.Since(t0).Round(time.Second))
+	fmt.Printf("results in %s and %s, total time %v\n", csvPath, htmlPath, time.Since(t0).Round(time.Second))
 }

@@ -72,14 +72,14 @@ fmt.Println(r.StartStatus, r.StartInfo) // accepted / repaired / rejected + dét
 - Après le presolve, la solution est projetée dans le problème réduit ; si une réduction la rend non représentable, elle est gardée de côté et sert de seuil d'élagage (elle est rendue si rien de meilleur n'est trouvé).
 - Le départ n'influe jamais sur l'optimalité du résultat. Exemples sur MIPLIB avec l'optimum donné en départ : p2756 110 → 5 nœuds, 10teams 10,8 s → 0,15 s, mod008 25 → 9 nœuds, p0282 49 → 21 nœuds ; sur misc03 l'arbre est au contraire plus grand (693 → 1 057 nœuds, variance des choix de branchement).
 - `Model.ReadStart(texte)` lit des lignes « nom valeur » (ou une valeur par ligne dans l'ordre des variables) ; `Model.WriteSolution(r)` écrit une solution dans ce format. En ligne de commande : `-start fichier` et `-writesol fichier`.
-- Exemple : [`examples/mipstart`](examples/mipstart/main.go) (localisation d'entrepôts : départ glouton complet, départ partiel, départ irréalisable). Tests : `start_test.go`.
+- Exemple : [`examples/mipstart`](examples/mipstart/main.go) (localisation d'entrepôts : départ glouton complet, départ partiel, départ irréalisable). Tests : `tests/mip/start_test.go`.
 
 D'autres programmes d'exemple sont dans [`examples/`](examples/README.md) (`go run ./examples/tsp`, etc.).
 
 Outil en ligne de commande (pour les tests et benchmarks) :
 
 ```
-go run ./cmd/gost -time 60s testdata/p0201.mps.gz
+go run ./cmd/gost -time 60s tests/testdata/p0201.mps.gz
 ```
 
 ## Stabilité numérique
@@ -92,7 +92,7 @@ Garanties et mécanismes (v0.8) :
 - **MIP** : `Result.BoundViolation`, `RowViolation` (relatives) et `IntViolation` mesurées sur le modèle d'origine après postsolve.
 - **MPS au format fixe** (noms avec espaces, ex. forplan) lu quand le format libre échoue.
 
-Banc de stabilité (`stability_test.go`) : 91 LP Netlib + 35 relaxations MIPLIB, références HiGHS, chaque solution contrôlée en unités d'origine ; variantes avec lignes et colonnes multipliées par des puissances de 10 aléatoires (jusqu'à 10^±3 ou 10^±6) et avec une coupe sur l'objectif qui rend le LP infaisable (c x ≤ z* − 10⁻³(1+|z*|)) ou le laisse inchangé (+10⁻³).
+Banc de stabilité (`tests/lp/stability_test.go`) : 91 LP Netlib + 35 relaxations MIPLIB, références HiGHS, chaque solution contrôlée en unités d'origine ; variantes avec lignes et colonnes multipliées par des puissances de 10 aléatoires (jusqu'à 10^±3 ou 10^±6) et avec une coupe sur l'objectif qui rend le LP infaisable (c x ≤ z* − 10⁻³(1+|z*|)) ou le laisse inchangé (+10⁻³).
 
 | Variante | v0.7 | v0.8 |
 |---|---|---|
@@ -104,24 +104,31 @@ Banc de stabilité (`stability_test.go`) : 91 LP Netlib + 35 relaxations MIPLIB,
 | ×10^±3 + coupe infaisable | nesm « numerical trouble » | 0 |
 | ×10^±3 + coupe non serrante | maros déclaré non borné | 0 |
 
-(nw460 exclu : convention MPS différente pour les entiers sans borne, [0, ∞) pour GoST, [0, 1] pour HiGHS.) Une version courte tourne avec `go test` (`TestLPStabilityQuick` : 34 LP de testdata × 6 variantes, 3 s). Banc complet (références dans `testdata/stability_ref.json`) : `GOST_STAB=testdata/stability_ref.json GOST_STABDIRS=netlib:miplib [GOST_STABSCALE=k] [GOST_STABCUT=c] go test -run 'TestLPStability$' -v .` (Netlib : github.com/coin-or-tools/Data-Netlib).
+(nw460 exclu : convention MPS différente pour les entiers sans borne, [0, ∞) pour GoST, [0, 1] pour HiGHS.) Une version courte tourne avec `go test` (`TestLPStabilityQuick` : 34 LP de `tests/testdata` × 6 variantes, 3 s). Banc complet (références dans `tests/testdata/stability_ref.json`) : `GOST_STAB=$PWD/tests/testdata/stability_ref.json GOST_STABDIRS=netlib:miplib [GOST_STABSCALE=k] [GOST_STABCUT=c] go test -run 'TestLPStability$' -v ./tests/lp` (Netlib : github.com/coin-or-tools/Data-Netlib).
 
 ## Architecture
 
 | Package | Rôle |
 |---|---|
-| `gost` (racine) | API de modélisation (`Model`, `Var`, `Expr`, `Params`, `Result`) |
+| `gost` (racine) | API de modélisation (`Model`, `Var`, `Expr`, `Params`, `Result`) : `model.go`, `solve.go`, `callbacks.go`, `start.go`, `lprelax.go`, `convert.go`, `hooks.go` |
+| `cmd/gost` | Ligne de commande (fichiers MPS) |
 | `mps` | Lecture/écriture MPS (fixe/libre, INTORG, RANGES, BOUNDS UP/LO/FX/FR/MI/PL/BV/LI/UI, OBJSENSE, constante d'objectif) |
 | `internal/lu` | Factorisation LU creuse de la base : Markowitz à droite (sous-matrice active par colonnes avec valeurs, recherche limitée Suhl–Suhl sur colonnes et lignes, pivot à seuil, noyau dense Markowitz au-delà de 15 % de densité, tampons réutilisés) ; Gilbert–Peierls conservé en secours (`GOST_MARKOWITZ=0`). Mises à jour **Forrest–Tomlin** (etas produit en secours, `GOST_FT=0`), FTRAN/BTRAN exploitant la creusité et renvoyant les non-zéros, refactorisation adaptative selon le remplissage, réparation des bases singulières |
 | `internal/simplex` | Simplexe révisé borné : dual (steepest edge, BFRT/long step, Harris, perturbation des coûts non basiques avec escalade en cas de stagnation, décalage des coûts) avec **phase 1 duale** (problème auxiliaire boxé), primal (phase 1 composite, Devex) pour le nettoyage, **polissage final** à tolérance 1e-9. Mise à l'échelle géométrique + équilibrage, warm start, **ajout de colonnes et de lignes à chaud**, bases extensibles, lignes du tableau |
 | `internal/presolve` | Lignes vides/singletons/redondantes/forcing, colonnes fixées/vides, resserrement de bornes, resserrement de coefficients (Savelsbergh), fixation duale, équations à deux variables (agrégation), colonnes singletons implicitement libres et singletons d'écart ; postsolve primal |
 | `internal/mip` | Branch-and-cut : propagation de bornes et de l'objectif, branchement par fiabilité (pseudo-coûts + strong branching plafonné), meilleur-d'abord avec plongées, coupes Gomory mixtes, c-MIR avec agrégation et bornes variables, couvertures minimales relevées (sélection par efficacité et parallélisme), redémarrage à la racine, heuristiques (arrondi, plongées guidée/coefficients/fractionnaire, RENS, RINS), fixation par coûts réduits, détection d'objectif entier |
+| `internal/problem`, `internal/testhooks` | Forme interne du problème (minimisation) ; accès des tests aux fonctions internes sans élargir l'API |
+| `tests/mip` | Tests MIP : MIPLIB, MIP aléatoires vs énumération, déterminisme, MIP start, callbacks (lazy, coupes, pricing), reprise à chaud |
+| `tests/lp` | Tests LP : relaxations, stabilité numérique (rapide et banc complet) |
+| `tests/bench` | Outils pilotés par variables d'environnement : banc LP, profilage, LP isolé |
+| `tests/testdata` | Instances MPS (MIPLIB, Netlib) et références HiGHS |
+| `examples` | Exemples commentés ; fichiers générés de `steinertsp` dans `examples/steinertsp/output` |
 
 ## Validation
 
 - `go test ./...` : LU, relaxations LP (34 instances Netlib/MIPLIB, comparées à HiGHS), ajout incrémental de colonnes/lignes comparé à une résolution complète (400 LP aléatoires), 1 500 MIP aléatoires vérifiés par énumération exhaustive, MIP mixtes aléatoires, aller-retour MPS, génération de colonnes (cutting stock vs LP complet énuméré, branch-and-price), TSP en lazy constraints vs programmation dynamique de Held–Karp.
-- `GOST_LPBENCH=<dossier> go test -run TestLPBench -v .` : benchmark LP sur des fichiers `.mps.gz`.
-- `go test -run TestMIPLIB .` : 23 instances MIPLIB 3 résolues à l'optimum (≈ 20 s au total).
+- `GOST_LPBENCH=<dossier> go test -run TestLPBench -v ./tests/bench` : benchmark LP sur des fichiers `.mps.gz`.
+- `go test -run TestMIPLIB ./tests/mip` : 23 instances MIPLIB 3 résolues à l'optimum (≈ 20 s au total).
 - Outil de débogage : `-debugsol fichier` (CLI) / `Params.DebugSolution` signale toute coupe, réduction ou élagage qui éliminerait une solution connue.
 
 ### Simplexe : LP Netlib (sans presolve, 1 thread, même machine, meilleur de 3)
@@ -204,5 +211,5 @@ Gap fermé à la racine (relaxation après coupes, avant branchement) : gesa2 81
 ## Développement
 
 - `GOST_LPDEBUG=1` : traces du simplexe ; `GOST_LPSTATS=1` : statistiques LP (phase 1, dual, primal, polissage) ; `GOST_ETAGROWTH`, `GOST_MARKOWITZ`, `GOST_FT`, `GOST_MKSEARCH`, `GOST_ROWSEARCH`, `GOST_DENSE` (seuil du noyau dense), `GOST_REFREQ`, `GOST_VERIFYUPD` : réglages expérimentaux de la factorisation et du simplexe ; `GOST_NOMIR`, `GOST_CMIR_AGGR`, `GOST_CMIR_SLACK`, `GOST_CMIR_CUTS` : réglages des coupes c-MIR ; `GOST_TREESTATS=1` : statistiques de l'arbre ; `GOST_DUMPBASIS=fichier` : écrit la 50ᵉ base factorisée (banc d'essai `GOST_BASES=dossier go test -run TestFactorSpeed ./internal/lu`) ; `GOST_DUMPRESTART=fichier.mps` : écrit le problème redémarré ; `GOST_NOSUBMIP`, `GOST_NODIVE`, `GOST_NORESTART` : désactivent des heuristiques ou le redémarrage ; `GOST_STARTCUTOFF=1` : force l'usage de la solution de départ comme simple seuil d'élagage (test) ; `GOST_PRIMALWARM=0` : reprise après ajout de colonnes par phase 1 duale (ancien comportement) ; `GOST_PRESOLVE_OFF=aggr` désactive les éliminations de variables ; `GOST_HEURDEBUG=1` : traces des heuristiques ; `GOST_PRESOLVE_OFF=coef,dual,forcing,bound` : désactive des réductions.
-- `GOST_PROF=<instance> go test -run TestProfileInstance -cpuprofile cpu.out .` pour profiler.
+- `GOST_PROF=<instance> go test -run TestProfileInstance -cpuprofile cpu.out ./tests/bench` pour profiler.
 - Le chemin de module est `gost` : renommez-le (ex. `github.com/<org>/gost`) dans `go.mod` avant publication.

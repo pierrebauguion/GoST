@@ -1,4 +1,4 @@
-package gost_test
+package bench
 
 import (
 	"os"

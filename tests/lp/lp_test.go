@@ -1,4 +1,4 @@
-package gost_test
+package lptests
 
 import (
 	"math"
@@ -21,7 +21,7 @@ var lpOpt = map[string]float64{
 
 func TestLPRelaxations(t *testing.T) {
 	for name, want := range lpOpt {
-		m, err := mps.ReadFile(filepath.Join("testdata", name+".mps.gz"))
+		m, err := mps.ReadFile(filepath.Join(testdata, name+".mps.gz"))
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}

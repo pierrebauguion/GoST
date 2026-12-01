@@ -1,7 +1,8 @@
-package gost_test
+package bench
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -14,7 +15,7 @@ func TestProfileInstance(t *testing.T) {
 	if name == "" {
 		t.Skip()
 	}
-	m, err := mps.ReadFile("testdata/" + name + ".mps.gz")
+	m, err := mps.ReadFile(filepath.Join(testdata, name+".mps.gz"))
 	if err != nil {
 		t.Fatal(err)
 	}

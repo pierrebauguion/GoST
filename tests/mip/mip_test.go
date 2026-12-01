@@ -1,7 +1,6 @@
-package gost_test
+package miptests
 
 import (
-	"bytes"
 	"math"
 	"math/rand"
 	"path/filepath"
@@ -204,28 +203,6 @@ func TestRandomMixedVsSelf(t *testing.T) {
 	}
 }
 
-func TestMPSRoundTrip(t *testing.T) {
-	m, err := mps.ReadFile(filepath.Join("testdata", "p0033.mps.gz"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var buf bytes.Buffer
-	if err := mps.Write(&buf, m); err != nil {
-		t.Fatal(err)
-	}
-	m2, err := mps.Read(&buf)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if m2.NumVars() != m.NumVars() || m2.NumConstrs() != m.NumConstrs() {
-		t.Fatalf("size mismatch")
-	}
-	r, _ := m2.Solve(gost.DefaultParams())
-	if math.Abs(r.Objective-3089) > 1e-6 {
-		t.Fatalf("roundtrip objective %v", r.Objective)
-	}
-}
-
 var mipOpt = map[string]float64{
 	"p0033": 3089, "p0201": 7615, "p0282": 258411, "p0548": 8691, "lseu": 1120,
 	"egout": 568.1007, "enigma": 0, "flugpl": 1201500, "gt2": 21166, "khb05250": 106940226,
@@ -239,7 +216,7 @@ func TestMIPLIB(t *testing.T) {
 		t.Skip("short mode")
 	}
 	for name, want := range mipOpt {
-		m, err := mps.ReadFile(filepath.Join("testdata", name+".mps.gz"))
+		m, err := mps.ReadFile(filepath.Join(testdata, name+".mps.gz"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -266,7 +243,7 @@ func TestDeterminism(t *testing.T) {
 	for _, name := range []string{"fiber", "p0201", "vpm1"} {
 		var nodes, iters []int
 		for rep := 0; rep < 2; rep++ {
-			m, err := mps.ReadFile(filepath.Join("testdata", name+".mps.gz"))
+			m, err := mps.ReadFile(filepath.Join(testdata, name+".mps.gz"))
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -4,7 +4,7 @@
 // HiGHS...). Variables and constraints are defined in the file: this
 // program does not create any variable itself.
 //
-//	go run ./examples/mpsfile                       # testdata/p0201.mps.gz
+//	go run ./examples/mpsfile                       # tests/testdata/p0201.mps.gz
 //	go run ./examples/mpsfile path/to/model.mps.gz 60s
 package main
 
@@ -19,8 +19,8 @@ import (
 
 func main() {
 	// path: MPS file to read (gzip-compressed or not). Defaults to a
-	// MIPLIB instance shipped in testdata.
-	path := "testdata/p0201.mps.gz"
+	// MIPLIB instance shipped in tests/testdata.
+	path := "tests/testdata/p0201.mps.gz"
 	if len(os.Args) > 1 {
 		path = os.Args[1]
 	}

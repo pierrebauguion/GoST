@@ -1,4 +1,4 @@
-package gost_test
+package lptests
 
 import (
 	"encoding/json"
@@ -11,9 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"gost"
+	_ "gost" // fills internal/testhooks
 	"gost/internal/problem"
 	"gost/internal/simplex"
+	"gost/internal/testhooks"
 	"gost/mps"
 )
 
@@ -78,7 +79,7 @@ func TestLPStability(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := ref[name]
-		c := stabCheck(gost.ToProblemForTest(m), name, strings.ToLower(r.Status), r.Obj, scaleExp, cut, limit, 1e-6)
+		c := stabCheck(testhooks.ToProblem(m), name, strings.ToLower(r.Status), r.Obj, scaleExp, cut, limit, 1e-6)
 		if c.flag != "" {
 			bad++
 		}
@@ -179,11 +180,11 @@ func TestLPStabilityQuick(t *testing.T) {
 		cut   float64
 	}{{0, 0}, {3, 0}, {0, 1e-3}, {0, -1e-3}, {3, 1e-3}, {3, -1e-3}} {
 		for _, name := range names {
-			m, err := mps.ReadFile(filepath.Join("testdata", name+".mps.gz"))
+			m, err := mps.ReadFile(filepath.Join(testdata, name+".mps.gz"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			c := stabCheck(gost.ToProblemForTest(m), name, "optimal", lpOpt[name], v.scale, v.cut, 60*time.Second, 1e-4)
+			c := stabCheck(testhooks.ToProblem(m), name, "optimal", lpOpt[name], v.scale, v.cut, 60*time.Second, 1e-4)
 			if c.flag != "" {
 				t.Errorf("scale 10^%d, cut %g: %s", v.scale, v.cut, c.line)
 			}

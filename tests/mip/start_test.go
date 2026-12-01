@@ -1,8 +1,9 @@
-package gost_test
+package miptests
 
 import (
 	"math"
 	"math/rand"
+	"path/filepath"
 	"testing"
 
 	"gost"
@@ -19,7 +20,7 @@ func TestMIPStartMIPLIB(t *testing.T) {
 		t.Skip()
 	}
 	for _, name := range []string{"p0033", "p0201", "lseu", "egout", "fiber", "vpm1", "misc03", "mod008", "khb05250", "dcmulti"} {
-		m, err := mps.ReadFile("testdata/" + name + ".mps.gz")
+		m, err := mps.ReadFile(filepath.Join(testdata, name+".mps.gz"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -202,7 +203,7 @@ func TestMIPStartLazy(t *testing.T) {
 func TestMIPStartCutoffPath(t *testing.T) {
 	t.Setenv("GOST_STARTCUTOFF", "1")
 	for _, name := range []string{"p0201", "enigma", "mod008"} {
-		m, err := mps.ReadFile("testdata/" + name + ".mps.gz")
+		m, err := mps.ReadFile(filepath.Join(testdata, name+".mps.gz"))
 		if err != nil {
 			t.Fatal(err)
 		}

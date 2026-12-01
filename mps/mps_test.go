@@ -1,10 +1,13 @@
-package gost_test
+package mps_test
 
 import (
+	"bytes"
 	"math"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"gost"
 	"gost/mps"
 )
 
@@ -43,5 +46,27 @@ func TestMPSFixedFormat(t *testing.T) {
 	r := m.SolveRelaxation()
 	if r.Status != "optimal" || math.Abs(r.Objective-1.75) > 1e-9 {
 		t.Fatalf("got %s %g, want optimal 1.75", r.Status, r.Objective)
+	}
+}
+
+func TestMPSRoundTrip(t *testing.T) {
+	m, err := mps.ReadFile(filepath.Join("..", "tests", "testdata", "p0033.mps.gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := mps.Write(&buf, m); err != nil {
+		t.Fatal(err)
+	}
+	m2, err := mps.Read(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m2.NumVars() != m.NumVars() || m2.NumConstrs() != m.NumConstrs() {
+		t.Fatalf("size mismatch")
+	}
+	r, _ := m2.Solve(gost.DefaultParams())
+	if math.Abs(r.Objective-3089) > 1e-6 {
+		t.Fatalf("roundtrip objective %v", r.Objective)
 	}
 }
