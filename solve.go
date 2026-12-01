@@ -90,9 +90,14 @@ type Result struct {
 	// StartStatus and StartInfo report what happened to the MIP start.
 	StartStatus StartStatus
 	StartInfo   string
-	x           []float64
-	duals       []float64
-	redCosts    []float64
+	// Accuracy of the returned solution, checked on the original model
+	// (after postsolve): largest violation of a bound or a constraint,
+	// relative to the magnitudes involved (see Problem.RelViolation), and
+	// largest distance of an integer variable to an integer.
+	BoundViolation, RowViolation, IntViolation float64
+	x                                          []float64
+	duals                                      []float64
+	redCosts                                   []float64
 }
 
 // Dual returns the dual value of constraint c for pure LP models (model
@@ -162,6 +167,10 @@ func (m *Model) Solve(p Params) (*Result, error) {
 		Nodes: r.Nodes, LPIters: r.LPIters, Cuts: r.Cuts, Time: r.Time, x: r.X,
 		StartStatus: StartStatus(r.StartStatus), StartInfo: r.StartInfo,
 		RootBound: r.RootBound,
+	}
+	if len(r.X) == prob.NumCols {
+		res.BoundViolation, res.RowViolation = prob.RelViolation(r.X)
+		_, _, res.IntViolation = prob.MaxViolation(r.X)
 	}
 	sign := 1.0
 	if m.sense == Maximize {

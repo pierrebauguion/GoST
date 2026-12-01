@@ -108,6 +108,8 @@ type LP struct {
 	// Statistics.
 	StatPrimalIter, StatDualIter, StatPrimalCalls, StatDualCalls, StatPerturb int
 	StatPhase1Iter, StatPolishIter, StatSolves, StatTrouble, StatUpdFail      int
+	StatTinyRetry                                                             int     // ratio tests redone with tiny pivots
+	StatThreshold                                                             int     // LU pivot threshold increases
 	PolishTol                                                                 float64 // final dual tolerance for polishing (0 = off)
 	warm                                                                      bool    // last Solve ended optimal from this basis (warm start)
 	DualPhase1                                                                bool    // use dual phase 1 instead of primal when not dual feasible
@@ -133,9 +135,25 @@ type LP struct {
 	csrStart          []int
 	csrCol            []int
 	csrVal            []float64
-	rhoNZ             []int
-	nnzA              int
-	candR             []float64
+	csrNB             []int  // end of the nonbasic part of each CSR row
+	csrEndNB          []int  // scratch for buildFlat
+	csrPos            []int  // CSC entry -> CSR position
+	csrToCsc          []int  // CSR position -> CSC entry
+	partBasic         []bool // basic status of each column in the CSR partition
+	partStale         bool   // basis changed without setPart: resync
+	nnzNB             int    // nonzeros of the nonbasic structural columns
+	// Nonzero lists of the work vectors rho, col and tau (valid when the
+	// corresponding flag is set: the other entries are zero).
+	rhoL, colL, tauL    []int
+	rhoOK, colOK, tauOK bool
+	unit, colIn, flipIn []int
+	rhoScan             []int
+	quality             Quality
+	taboo               []bool // entering variables excluded after a failed pivot
+	tabooList           []int
+	rhoNZ               []int
+	nnzA                int
+	candR               []float64
 }
 
 // New builds an LP. The constraint matrix is given column-wise (CSC):
@@ -336,6 +354,11 @@ func (lp *LP) allocWork() {
 	N := lp.n + lp.m
 	lp.prMark = nil
 	lp.flatOK = false
+	lp.rhoOK, lp.colOK, lp.tauOK = false, false, false
+	if len(lp.taboo) != N {
+		lp.taboo = make([]bool, N)
+		lp.tabooList = lp.tabooList[:0]
+	}
 	lp.rho = make([]float64, lp.m)
 	lp.col = make([]float64, lp.m)
 	lp.col2 = make([]float64, lp.m)

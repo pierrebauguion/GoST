@@ -80,6 +80,40 @@ func (p *Problem) MaxViolation(x []float64) (bound, row, integ float64) {
 	return
 }
 
+// RelViolation returns the largest bound and row violations of x relative
+// to the magnitudes involved: 1+|bound| for a bound, and for row i
+// 1 + max(|row bounds|, max_j |a_ij x_j|). Unlike absolute violations,
+// these do not depend on how rows and columns are scaled.
+func (p *Problem) RelViolation(x []float64) (bound, row float64) {
+	act := make([]float64, p.NumRows)
+	mag := make([]float64, p.NumRows)
+	for j := 0; j < p.NumCols; j++ {
+		v := x[j]
+		if !math.IsInf(p.Lo[j], 0) {
+			bound = math.Max(bound, (p.Lo[j]-v)/(1+math.Abs(p.Lo[j])))
+		}
+		if !math.IsInf(p.Up[j], 0) {
+			bound = math.Max(bound, (v-p.Up[j])/(1+math.Abs(p.Up[j])))
+		}
+		for k := p.ColStart[j]; k < p.ColStart[j+1]; k++ {
+			t := p.Val[k] * v
+			act[p.RowIdx[k]] += t
+			mag[p.RowIdx[k]] = math.Max(mag[p.RowIdx[k]], math.Abs(t))
+		}
+	}
+	for i, a := range act {
+		sc := 1 + mag[i]
+		if !math.IsInf(p.RowLo[i], 0) {
+			sc = math.Max(sc, 1+math.Abs(p.RowLo[i]))
+		}
+		if !math.IsInf(p.RowUp[i], 0) {
+			sc = math.Max(sc, 1+math.Abs(p.RowUp[i]))
+		}
+		row = math.Max(row, math.Max(p.RowLo[i]-a, a-p.RowUp[i])/sc)
+	}
+	return
+}
+
 // ObjValue returns c^T x + Offset.
 func (p *Problem) ObjValue(x []float64) float64 {
 	s := p.Offset

@@ -48,6 +48,7 @@ type ftState struct {
 	rVal    []float64
 
 	spike     []float64 // saved L/R-transformed column (row space)
+	spikeNZ   []int     // rows of its nonzeros (nil: dense, scan all rows)
 	haveSpike bool
 	r         []float64 // dense work over steps
 	nUpd      int
@@ -94,6 +95,11 @@ func (f *Factor) initFT() {
 	ft.rIdx = ft.rIdx[:0]
 	ft.rVal = ft.rVal[:0]
 	ft.spike = resizeFloats(ft.spike, m)
+	ft.spikeNZ = nil
+	f.posStep = resizeInts(f.posStep, m)
+	for k, c := range f.pcol[:m] {
+		f.posStep[c] = k
+	}
 	ft.r = resizeFloats(ft.r, m)
 	for i := range ft.r {
 		ft.r[i] = 0
@@ -107,34 +113,47 @@ func (f *Factor) initFT() {
 func (f *Factor) ftranFT(b []float64, save bool) {
 	m := f.m
 	ft := &f.ft
-	for t := 0; t < m; t++ {
-		v := b[f.prow[t]]
+	b = b[:m]
+	// L (column etas in pivot order). The inner loops slice the index and
+	// value arrays to the same length so that the compiler drops their
+	// bounds checks.
+	lStart, lIdx, lVal, prow := f.lStart, f.lIdx, f.lVal, f.prow[:m]
+	for t, r := range prow {
+		v := b[r]
 		if v == 0 {
 			continue
 		}
-		for p := f.lStart[t]; p < f.lStart[t+1]; p++ {
-			b[f.lIdx[p]] -= f.lVal[p] * v
+		idx := lIdx[lStart[t]:lStart[t+1]]
+		val := lVal[lStart[t]:lStart[t+1]]
+		val = val[:len(idx)]
+		for i, k := range idx {
+			b[k] -= val[i] * v
 		}
 	}
-	for e := range ft.rTarget {
+	// R (row etas of the Forrest–Tomlin updates), in creation order.
+	for e, tg := range ft.rTarget {
+		idx := ft.rIdx[ft.rStart[e]:ft.rStart[e+1]]
+		val := ft.rVal[ft.rStart[e]:ft.rStart[e+1]]
+		val = val[:len(idx)]
 		s := 0.0
-		for p := ft.rStart[e]; p < ft.rStart[e+1]; p++ {
-			s += ft.rVal[p] * b[ft.rIdx[p]]
+		for i, k := range idx {
+			s += val[i] * b[k]
 		}
-		b[ft.rTarget[e]] -= s
+		b[tg] -= s
 	}
 	if save {
-		copy(ft.spike, b[:m])
+		copy(ft.spike, b)
+		ft.spikeNZ = nil
 		ft.haveSpike = true
 	}
 	// U back substitution in reverse triangular order, in step space.
-	z := f.work2
-	prow := f.prow
-	for t := 0; t < m; t++ {
-		z[t] = b[prow[t]]
+	z := f.work2[:m]
+	for t, r := range prow {
+		z[t] = b[r]
 	}
-	order, invDiag, colCur := ft.order, ft.invDiag, ft.colCur
+	order, invDiag, colCur := ft.order[:m], ft.invDiag[:m], ft.colCur[:m]
 	uStart, uIdx, uVal := f.uStart, f.uIdx, f.uVal
+	rowClear := ft.rowClear[:m]
 	for p := m - 1; p >= 0; p-- {
 		k := order[p]
 		v := z[k]
@@ -145,88 +164,219 @@ func (f *Factor) ftranFT(b []float64, save bool) {
 		z[k] = v
 		if id := colCur[k]; id < 0 {
 			// static column: entries of cleared rows were zeroed
-			for q := uStart[k]; q < uStart[k+1]; q++ {
-				z[uIdx[q]] -= uVal[q] * v
+			idx := uIdx[uStart[k]:uStart[k+1]]
+			val := uVal[uStart[k]:uStart[k+1]]
+			val = val[:len(idx)]
+			for i, t := range idx {
+				z[t] -= val[i] * v
 			}
 		} else {
-			for q := ft.spStart[id]; q < ft.spStart[id+1]; q++ {
-				t := ft.spRow[q]
-				if id > ft.rowClear[t] {
-					z[t] -= ft.spVal[q] * v
+			rows := ft.spRow[ft.spStart[id]:ft.spStart[id+1]]
+			val := ft.spVal[ft.spStart[id]:ft.spStart[id+1]]
+			val = val[:len(rows)]
+			for i, t := range rows {
+				if id > rowClear[t] {
+					z[t] -= val[i] * v
 				}
 			}
 		}
 	}
-	pcol := f.pcol
+	pcol := f.pcol[:m]
 	if out := f.nzOut; out != nil {
 		nz := *out
-		for k := 0; k < m; k++ {
+		for k, c := range pcol {
 			v := z[k]
-			b[pcol[k]] = v
+			b[c] = v
 			if v != 0 {
-				nz = append(nz, pcol[k])
+				nz = append(nz, c)
 			}
 		}
 		*out = nz
 		return
 	}
-	for k := 0; k < m; k++ {
-		b[pcol[k]] = z[k]
+	for k, c := range pcol {
+		b[c] = z[k]
 	}
+}
+
+// ftranFT2 is ftranFT on two right-hand sides at once: b (the entering
+// column: its spike is saved and its nonzero positions are appended to
+// *f.nzOut) and c (dense, e.g. the DSE vector). One pass over L, R and U
+// serves both, which halves the indexing work when the factors are very
+// sparse. The results are bitwise those of two separate solves.
+func (f *Factor) ftranFT2(b, c []float64, nzc *[]int) {
+	m := f.m
+	ft := &f.ft
+	b, c = b[:m], c[:m]
+	lStart, lIdx, lVal, prow := f.lStart, f.lIdx, f.lVal, f.prow[:m]
+	for t, r := range prow {
+		v, w := b[r], c[r]
+		if v == 0 && w == 0 {
+			continue
+		}
+		idx := lIdx[lStart[t]:lStart[t+1]]
+		val := lVal[lStart[t]:lStart[t+1]]
+		val = val[:len(idx)]
+		switch {
+		case w == 0:
+			for i, k := range idx {
+				b[k] -= val[i] * v
+			}
+		case v == 0:
+			for i, k := range idx {
+				c[k] -= val[i] * w
+			}
+		default:
+			for i, k := range idx {
+				b[k] -= val[i] * v
+				c[k] -= val[i] * w
+			}
+		}
+	}
+	for e, tg := range ft.rTarget {
+		idx := ft.rIdx[ft.rStart[e]:ft.rStart[e+1]]
+		val := ft.rVal[ft.rStart[e]:ft.rStart[e+1]]
+		val = val[:len(idx)]
+		s, s2 := 0.0, 0.0
+		for i, k := range idx {
+			s += val[i] * b[k]
+			s2 += val[i] * c[k]
+		}
+		b[tg] -= s
+		c[tg] -= s2
+	}
+	copy(ft.spike, b)
+	ft.spikeNZ = nil
+	ft.haveSpike = true
+	z, z2 := f.work2[:m], f.work3[:m]
+	for t, r := range prow {
+		z[t] = b[r]
+		z2[t] = c[r]
+	}
+	order, invDiag, colCur := ft.order[:m], ft.invDiag[:m], ft.colCur[:m]
+	uStart, uIdx, uVal := f.uStart, f.uIdx, f.uVal
+	rowClear := ft.rowClear[:m]
+	for p := m - 1; p >= 0; p-- {
+		k := order[p]
+		v, w := z[k], z2[k]
+		if v == 0 && w == 0 {
+			continue
+		}
+		v *= invDiag[k]
+		w *= invDiag[k]
+		z[k], z2[k] = v, w
+		if id := colCur[k]; id < 0 {
+			idx := uIdx[uStart[k]:uStart[k+1]]
+			val := uVal[uStart[k]:uStart[k+1]]
+			val = val[:len(idx)]
+			for i, t := range idx {
+				z[t] -= val[i] * v
+				z2[t] -= val[i] * w
+			}
+		} else {
+			rows := ft.spRow[ft.spStart[id]:ft.spStart[id+1]]
+			val := ft.spVal[ft.spStart[id]:ft.spStart[id+1]]
+			val = val[:len(rows)]
+			for i, t := range rows {
+				if id > rowClear[t] {
+					z[t] -= val[i] * v
+					z2[t] -= val[i] * w
+				}
+			}
+		}
+	}
+	pcol := f.pcol[:m]
+	nz, nz2 := *f.nzOut, *nzc
+	for k, col := range pcol {
+		v, w := z[k], z2[k]
+		b[col] = v
+		c[col] = w
+		if v != 0 {
+			nz = append(nz, col)
+		}
+		if w != 0 {
+			nz2 = append(nz2, col)
+		}
+	}
+	*f.nzOut, *nzc = nz, nz2
 }
 
 // btranFT is BTRAN with Forrest–Tomlin updates.
 func (f *Factor) btranFT(d []float64) {
 	m := f.m
 	ft := &f.ft
-	z := f.work2
-	for k := 0; k < m; k++ {
-		z[k] = d[f.pcol[k]]
+	d = d[:m]
+	z := f.work2[:m]
+	pcol, prow := f.pcol[:m], f.prow[:m]
+	for k, c := range pcol {
+		z[k] = d[c]
 	}
-	for p := 0; p < m; p++ {
-		k := ft.order[p]
+	order, invDiag, rowClear, colCur := ft.order[:m], ft.invDiag[:m], ft.rowClear[:m], ft.colCur[:m]
+	utStart, utIdx, utVal := f.utStart, f.utIdx, f.utVal
+	for _, k := range order {
 		v := z[k]
 		if v == 0 {
 			continue
 		}
-		v *= ft.invDiag[k]
+		v *= invDiag[k]
 		z[k] = v
-		if ft.rowClear[k] < -1 {
+		rc := rowClear[k]
+		if rc < -1 {
 			// static row: entries of replaced columns were zeroed
-			utIdx, utVal := f.utIdx, f.utVal
-			for q := f.utStart[k]; q < f.utStart[k+1]; q++ {
-				z[utIdx[q]] -= utVal[q] * v
+			idx := utIdx[utStart[k]:utStart[k+1]]
+			val := utVal[utStart[k]:utStart[k+1]]
+			val = val[:len(idx)]
+			for i, t := range idx {
+				z[t] -= val[i] * v
 			}
 		}
-		rc := ft.rowClear[k]
 		for _, e := range ft.dynRow[k] {
-			if e.id > rc && ft.colCur[e.k] == e.id {
+			if e.id > rc && colCur[e.k] == e.id {
 				z[e.k] -= e.v * v
 			}
 		}
 	}
-	for k := 0; k < m; k++ {
-		d[f.prow[k]] = z[k]
+	for k, r := range prow {
+		d[r] = z[k]
 	}
 	for e := len(ft.rTarget) - 1; e >= 0; e-- {
 		v := d[ft.rTarget[e]]
 		if v == 0 {
 			continue
 		}
-		for p := ft.rStart[e]; p < ft.rStart[e+1]; p++ {
-			d[ft.rIdx[p]] -= ft.rVal[p] * v
+		idx := ft.rIdx[ft.rStart[e]:ft.rStart[e+1]]
+		val := ft.rVal[ft.rStart[e]:ft.rStart[e+1]]
+		val = val[:len(idx)]
+		for i, k := range idx {
+			d[k] -= val[i] * v
 		}
 	}
-	ltStart, ltRow, ltVal, prow := f.ltStart, f.ltRow, f.ltVal, f.prow
+	ltStart, ltRow, ltVal := f.ltStart, f.ltRow, f.ltVal
+	// When requested, the nonzero rows of the result are collected on the
+	// way: d[r] is final when row r is reached.
+	var nz []int
+	collect := f.nzOut != nil
+	if collect {
+		nz = *f.nzOut
+	}
 	for s := m - 1; s >= 0; s-- {
 		r := prow[s]
 		v := d[r]
 		if v == 0 {
 			continue
 		}
-		for p := ltStart[r]; p < ltStart[r+1]; p++ {
-			d[ltRow[p]] -= ltVal[p] * v
+		if collect {
+			nz = append(nz, r)
 		}
+		idx := ltRow[ltStart[r]:ltStart[r+1]]
+		val := ltVal[ltStart[r]:ltStart[r+1]]
+		val = val[:len(idx)]
+		for i, k := range idx {
+			d[k] -= val[i] * v
+		}
+	}
+	if collect {
+		*f.nzOut = nz
 	}
 }
 
@@ -241,16 +391,7 @@ func (f *Factor) updateFT(pos int, alphaP float64) bool {
 	ft.haveSpike = false
 	m := f.m
 	// column step of basis position pos
-	kp := -1
-	for k := 0; k < m; k++ {
-		if f.pcol[k] == pos {
-			kp = k
-			break
-		}
-	}
-	if kp < 0 {
-		return false
-	}
+	kp := f.posStep[pos]
 	oldDiag := ft.diag[kp]
 	id := int32(len(ft.spStart) - 1)
 	s := ft.spike
@@ -299,18 +440,23 @@ func (f *Factor) updateFT(pos int, alphaP float64) bool {
 	// Install the spike as column kp (new id).
 	ft.colCur[kp] = id
 	newDiag := s[f.prow[kp]]
-	for t := 0; t < m; t++ {
-		if t == kp {
-			continue
-		}
-		v := s[f.prow[t]]
-		if v == 0 || math.Abs(v) <= f.DropTol {
-			continue
+	install := func(t int, v float64) {
+		if t == kp || v == 0 || math.Abs(v) <= f.DropTol {
+			return
 		}
 		ft.spRow = append(ft.spRow, int32(t))
 		ft.spVal = append(ft.spVal, v)
 		ft.dynRow[t] = append(ft.dynRow[t], ftEntry{int32(kp), id, v})
 		ft.nDyn++
+	}
+	if ft.spikeNZ != nil {
+		for _, r := range ft.spikeNZ {
+			install(f.step[r], s[r])
+		}
+	} else {
+		for t := 0; t < m; t++ {
+			install(t, s[f.prow[t]])
+		}
 	}
 	ft.spStart = append(ft.spStart, len(ft.spRow))
 	// Row kp is cleared: all its entries with id <= current are void

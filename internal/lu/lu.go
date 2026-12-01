@@ -65,6 +65,7 @@ type Factor struct {
 	// Work arrays.
 	work  []float64
 	work2 []float64
+	work3 []float64
 	mark  []int
 	gen   int
 	smark []int
@@ -75,6 +76,9 @@ type Factor struct {
 
 	mk mkWork
 	ft ftState
+	hs hsState
+
+	posStep []int // posStep[pcol[k]] = k
 
 	nzCol, nzAux []int
 	nzOut        *[]int
@@ -100,6 +104,7 @@ func (f *Factor) resize(m int) {
 	f.step = make([]int, m)
 	f.work = make([]float64, m)
 	f.work2 = make([]float64, m)
+	f.work3 = make([]float64, m)
 	f.mark = make([]int, m)
 	f.gen = 0
 	f.smark = make([]int, m)
@@ -562,6 +567,40 @@ func (f *Factor) FTRANCol(b []float64) []int {
 		}
 	}
 	return f.nzCol
+}
+
+// FTRANColDSE is FTRANCol on b together with a plain FTRAN of c (dense),
+// done in a single pass over the factors when possible. It returns the
+// nonzero positions of both results.
+func (f *Factor) FTRANColDSE(b, c []float64) ([]int, []int) {
+	f.hs.init(f.m)
+	nzc := f.hs.out[KindDSE][:0]
+	if !f.ft.on {
+		nz := f.FTRANCol(b)
+		f.FTRAN(c)
+		for i, v := range c[:f.m] {
+			if v != 0 {
+				nzc = append(nzc, i)
+			}
+		}
+		f.hs.out[KindDSE] = nzc
+		return nz, nzc
+	}
+	f.nzCol = f.nzCol[:0]
+	f.nzOut = &f.nzCol
+	f.ftranFT2(b, c, &nzc)
+	f.nzOut = nil
+	f.record(KindColumn, len(f.nzCol))
+	f.record(KindDSE, len(nzc))
+	f.hs.out[KindDSE] = nzc
+	return f.nzCol, nzc
+}
+
+// WouldHyper tells whether a solve of the given kind with nin input
+// nonzeros would be hyper-sparse.
+func (f *Factor) WouldHyper(kind, nin int) bool {
+	f.hs.init(f.m)
+	return f.useHyper(kind, nin)
 }
 
 // FTRANNZ is FTRAN returning the nonzero positions of the result (valid

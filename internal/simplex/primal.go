@@ -115,45 +115,60 @@ func (lp *LP) primalSimplex() Status {
 		if !math.IsInf(lp.lb[q], -1) && !math.IsInf(lp.ub[q], 1) {
 			flipDist = lp.ub[q] - lp.lb[q]
 		}
-		thMax := flipDist
-		tol := lp.PrimalTol
-		for _, k := range lp.colNZ {
-			a := acol[k]
-			if math.Abs(a) < lp.PivotTol {
-				continue
+		// ratio is the Harris two-pass ratio test over the entries with
+		// |alpha| >= pivTol; skipped tells whether blocking entries with a
+		// smaller (but not negligible) alpha were left out.
+		ratio := func(pivTol float64) (r int, rRatio float64, skipped bool) {
+			thMax := flipDist
+			tol := lp.PrimalTol
+			for _, k := range lp.colNZ {
+				a := acol[k]
+				j := lp.basis[k]
+				rate := -dir * a
+				bnd, ok := lp.primalBound(j, rate, phase)
+				if !ok {
+					continue
+				}
+				if math.Abs(a) < pivTol {
+					if math.Abs(a) >= tinyPivot {
+						skipped = true
+					}
+					continue
+				}
+				t := (math.Abs(lp.x[j]-bnd) + tol) / math.Abs(rate)
+				if t < thMax {
+					thMax = t
+				}
 			}
-			j := lp.basis[k]
-			rate := -dir * a
-			bnd, ok := lp.primalBound(j, rate, phase)
-			if !ok {
-				continue
+			r, rRatio = -1, inf
+			ra := 0.0
+			for _, k := range lp.colNZ {
+				a := acol[k]
+				if math.Abs(a) < pivTol {
+					continue
+				}
+				j := lp.basis[k]
+				rate := -dir * a
+				bnd, ok := lp.primalBound(j, rate, phase)
+				if !ok {
+					continue
+				}
+				t := (lp.x[j] - bnd) / (-rate)
+				if t < 0 {
+					t = 0
+				}
+				if t <= thMax && math.Abs(a) > ra {
+					ra, r, rRatio = math.Abs(a), k, t
+				}
 			}
-			t := (math.Abs(lp.x[j]-bnd) + tol) / math.Abs(rate)
-			if t < thMax {
-				thMax = t
-			}
+			return
 		}
-		r := -1
-		ra := 0.0
-		rRatio := inf
-		for _, k := range lp.colNZ {
-			a := acol[k]
-			if math.Abs(a) < lp.PivotTol {
-				continue
-			}
-			j := lp.basis[k]
-			rate := -dir * a
-			bnd, ok := lp.primalBound(j, rate, phase)
-			if !ok {
-				continue
-			}
-			t := (lp.x[j] - bnd) / (-rate)
-			if t < 0 {
-				t = 0
-			}
-			if t <= thMax && math.Abs(a) > ra {
-				ra, r, rRatio = math.Abs(a), k, t
-			}
+		r, rRatio, skipped := ratio(lp.PivotTol)
+		if r < 0 && math.IsInf(flipDist, 1) && skipped {
+			// An unboundedness claim must account for every basic
+			// variable: redo the test with the tiny pivots.
+			r, rRatio, _ = ratio(tinyPivot)
+			lp.StatTinyRetry++
 		}
 		if r < 0 && math.IsInf(flipDist, 1) {
 			if phase == 1 {
@@ -165,6 +180,14 @@ func (lp *LP) primalSimplex() Status {
 					return Numerical
 				}
 				continue
+			}
+			if lp.Debug {
+				mx, cnt := 0.0, 0
+				for _, k := range lp.colNZ {
+					mx = math.Max(mx, math.Abs(acol[k]))
+					cnt++
+				}
+				println("primal unbounded: q", q, "d", lp.d[q], "dir", dir, "nz", cnt, "max|a|", mx, "phase", phase)
 			}
 			return Unbounded
 		}
@@ -195,6 +218,7 @@ func (lp *LP) primalSimplex() Status {
 
 		// Dual update (phase 2 incremental) and Devex weights via pivot row.
 		rho := lp.rho
+		lp.rhoOK = false
 		for i := range rho[:m] {
 			rho[i] = 0
 		}
@@ -225,6 +249,8 @@ func (lp *LP) primalSimplex() Status {
 		lp.pos[q] = r
 		lp.pos[p] = -1
 		lp.status[q] = Basic
+		lp.setPart(q, true)
+		lp.setPart(p, false)
 		if bnd == lp.ub[p] && lp.lb[p] != lp.ub[p] {
 			lp.status[p] = AtUpper
 		} else {

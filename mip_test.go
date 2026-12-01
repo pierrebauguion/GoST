@@ -247,7 +247,10 @@ func TestMIPLIB(t *testing.T) {
 		p.TimeLimit = 60 * time.Second
 		r, _ := m.Solve(p)
 		rel := math.Abs(r.Objective-want) / math.Max(1, math.Abs(want))
-		t.Logf("%-9s %-8s obj=%.8g want=%.8g nodes=%d time=%.2fs", name, r.Status, r.Objective, want, r.Nodes, r.Time.Seconds())
+		t.Logf("%-9s %-8s obj=%.8g want=%.8g nodes=%d time=%.2fs viol=%.0e/%.0e/%.0e", name, r.Status, r.Objective, want, r.Nodes, r.Time.Seconds(), r.BoundViolation, r.RowViolation, r.IntViolation)
+		if r.BoundViolation > 1e-6 || r.RowViolation > 1e-6 || r.IntViolation > 1e-5 {
+			t.Errorf("%s: solution violates the model: bound %g row %g integrality %g", name, r.BoundViolation, r.RowViolation, r.IntViolation)
+		}
 		if r.Status != gost.StatusOptimal || rel > 1e-4 {
 			t.Errorf("%s: got %v %v want %v", name, r.Status, r.Objective, want)
 		}

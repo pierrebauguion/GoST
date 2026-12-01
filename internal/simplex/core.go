@@ -1,6 +1,7 @@
 package simplex
 
 import (
+	"gost/internal/lu"
 	"math"
 	"os"
 	"strconv"
@@ -41,6 +42,7 @@ func (lp *LP) factorize() bool {
 			lp.pos[out] = -1
 			lp.x[out] = lp.nonbasicValue(out)
 			lp.status[in] = Basic
+			lp.partStale = true
 			lp.pos[in] = k
 			lp.basis[k] = in
 			lp.w[k] = 1
@@ -81,6 +83,7 @@ func (lp *LP) computePrimal() {
 	lp.xEpoch++
 	m := lp.m
 	rhs := lp.col
+	lp.colOK = false
 	for i := range rhs[:m] {
 		rhs[i] = 0
 	}
@@ -322,6 +325,7 @@ func (lp *LP) computeDSEWeights() {
 		return
 	}
 	r := lp.rho
+	lp.rhoOK = false
 	for k := 0; k < m; k++ {
 		for i := range r[:m] {
 			r[i] = 0
@@ -357,35 +361,58 @@ func (lp *LP) refactor() bool {
 
 // pivotRow computes alpha_j = rho^T a_j for all nonbasic j into alphaRow and
 // returns the list of nonbasic indices with nonzero alpha in candJ.
+//
+// Row-wise computation (sum over the rows i with rho_i != 0) uses a
+// partitioned row-wise copy of A: in each row, the entries of nonbasic
+// columns come first, so the loop never touches basic columns. The
+// partition is maintained incrementally at each basis change (setPart) and
+// rebuilt when the basis was changed by other means (partStale).
 func (lp *LP) pivotRow(rho []float64) []int {
+	return lp.pivotRowNZ(rho, nil)
+}
+
+// pivotRowNZ is pivotRow with the nonzeros of rho listed in nz (nil: scan
+// rho).
+func (lp *LP) pivotRowNZ(rho []float64, nz []int) []int {
 	n, m := lp.n, lp.m
 	ar := lp.alphaRow
 	lp.candJ = lp.candJ[:0]
 	if len(lp.prMark) < n || !lp.flatOK {
 		lp.buildFlat()
+	} else if lp.partStale {
+		lp.syncPart()
 	}
 	// Choose row-wise or column-wise computation by estimated work.
-	lp.rhoNZ = lp.rhoNZ[:0]
 	rowWork := 0
-	rs := lp.csrStart
-	for i := 0; i < m; i++ {
-		if rho[i] != 0 {
-			lp.rhoNZ = append(lp.rhoNZ, i)
-			rowWork += rs[i+1] - rs[i]
+	rs, nb := lp.csrStart, lp.csrNB
+	rho = rho[:m]
+	if nz == nil {
+		lp.rhoScan = lp.rhoScan[:0]
+		for i, v := range rho {
+			if v != 0 {
+				lp.rhoScan = append(lp.rhoScan, i)
+			}
 		}
+		nz = lp.rhoScan
 	}
-	if rowWork < lp.nnzA/2+n/4 {
+	lp.rhoNZ = nz // not owned: only read until the next call
+	for _, i := range nz {
+		rowWork += nb[i] - rs[i]
+	}
+	if float64(rowWork) < rowColRatio*float64(lp.nnzNB)+float64(n)/4 {
 		mark := lp.prMark
 		cols, vals := lp.csrCol, lp.csrVal
 		for _, i := range lp.rhoNZ {
 			ri := rho[i]
-			for p := rs[i]; p < rs[i+1]; p++ {
-				j := cols[p]
+			idx := cols[rs[i]:nb[i]]
+			val := vals[rs[i]:nb[i]]
+			val = val[:len(idx)]
+			for k, j := range idx {
 				if !mark[j] {
 					mark[j] = true
 					lp.candJ = append(lp.candJ, j)
 				}
-				ar[j] += ri * vals[p]
+				ar[j] += ri * val[k]
 			}
 		}
 		q := 0
@@ -401,14 +428,17 @@ func (lp *LP) pivotRow(rho []float64) []int {
 		lp.candJ = lp.candJ[:q]
 	} else {
 		cs, rows, vals := lp.cscStart, lp.cscRow, lp.cscVal
-		st := lp.status
-		for j := 0; j < n; j++ {
-			if st[j] == Basic {
+		st := lp.status[:n]
+		for j, sj := range st {
+			if sj == Basic {
 				continue
 			}
+			idx := rows[cs[j]:cs[j+1]]
+			val := vals[cs[j]:cs[j+1]]
+			val = val[:len(idx)]
 			s := 0.0
-			for p := cs[j]; p < cs[j+1]; p++ {
-				s += rho[rows[p]] * vals[p]
+			for k, i := range idx {
+				s += rho[i] * val[k]
 			}
 			if s != 0 {
 				ar[j] = s
@@ -427,7 +457,7 @@ func (lp *LP) pivotRow(rho []float64) []int {
 }
 
 // buildFlat builds contiguous CSC/CSR copies of the scaled matrix for the
-// pivot row computation.
+// pivot row computation; the CSR copy is partitioned by the current basis.
 func (lp *LP) buildFlat() {
 	n, m := lp.n, lp.m
 	lp.prMark = make([]bool, n)
@@ -444,15 +474,115 @@ func (lp *LP) buildFlat() {
 		lp.cscVal = append(lp.cscVal, lp.colVal[j]...)
 		lp.cscStart = append(lp.cscStart, len(lp.cscRow))
 	}
-	lp.csrStart = append(lp.csrStart[:0], 0)
-	lp.csrCol = lp.csrCol[:0]
-	lp.csrVal = lp.csrVal[:0]
-	for i := 0; i < m; i++ {
-		lp.csrCol = append(lp.csrCol, lp.rowIdx[i]...)
-		lp.csrVal = append(lp.csrVal, lp.rowVal[i]...)
-		lp.csrStart = append(lp.csrStart, len(lp.csrCol))
+	// CSR: row lengths, then fill from the columns (nonbasic columns
+	// first, so that they land at the beginning of each row).
+	lp.csrStart = resizeIntsS(lp.csrStart, m+1)
+	for i := range lp.csrStart {
+		lp.csrStart[i] = 0
 	}
+	for _, i := range lp.cscRow {
+		lp.csrStart[i+1]++
+	}
+	for i := 0; i < m; i++ {
+		lp.csrStart[i+1] += lp.csrStart[i]
+	}
+	lp.csrCol = resizeIntsS(lp.csrCol, nnz)
+	lp.csrVal = resizeFloatsS(lp.csrVal, nnz)
+	lp.csrPos = resizeIntsS(lp.csrPos, nnz)
+	lp.csrToCsc = resizeIntsS(lp.csrToCsc, nnz)
+	lp.csrNB = resizeIntsS(lp.csrNB, m)
+	copy(lp.csrNB, lp.csrStart[:m]) // fill pointer
+	if len(lp.partBasic) < n {
+		lp.partBasic = make([]bool, n)
+	}
+	lp.partBasic = lp.partBasic[:n]
+	lp.nnzNB = 0
+	for pass := 0; pass < 2; pass++ {
+		for j := 0; j < n; j++ {
+			basic := lp.status[j] == Basic
+			if basic != (pass == 1) {
+				continue
+			}
+			lp.partBasic[j] = basic
+			if !basic {
+				lp.nnzNB += lp.cscStart[j+1] - lp.cscStart[j]
+			}
+			for q := lp.cscStart[j]; q < lp.cscStart[j+1]; q++ {
+				i := lp.cscRow[q]
+				p := lp.csrNB[i]
+				lp.csrNB[i]++
+				lp.csrCol[p] = j
+				lp.csrVal[p] = lp.cscVal[q]
+				lp.csrPos[q] = p
+				lp.csrToCsc[p] = q
+			}
+		}
+		if pass == 0 {
+			// end of the nonbasic part of each row
+			lp.csrEndNB = resizeIntsS(lp.csrEndNB, m)
+			copy(lp.csrEndNB, lp.csrNB)
+		}
+	}
+	lp.csrNB, lp.csrEndNB = lp.csrEndNB, lp.csrNB
 	lp.flatOK = true
+	lp.partStale = false
+}
+
+// setPart moves the entries of structural column j to the basic or the
+// nonbasic part of their rows.
+func (lp *LP) setPart(j int, basic bool) {
+	if j >= lp.n || !lp.flatOK || lp.partBasic[j] == basic {
+		return
+	}
+	lp.partBasic[j] = basic
+	cnt := lp.cscStart[j+1] - lp.cscStart[j]
+	if basic {
+		lp.nnzNB -= cnt
+	} else {
+		lp.nnzNB += cnt
+	}
+	for q := lp.cscStart[j]; q < lp.cscStart[j+1]; q++ {
+		i := lp.cscRow[q]
+		p := lp.csrPos[q]
+		var t int // position to swap with
+		if basic {
+			lp.csrNB[i]--
+			t = lp.csrNB[i] // last nonbasic entry
+		} else {
+			t = lp.csrNB[i] // first basic entry
+			lp.csrNB[i]++
+		}
+		if t != p {
+			lp.csrCol[p], lp.csrCol[t] = lp.csrCol[t], lp.csrCol[p]
+			lp.csrVal[p], lp.csrVal[t] = lp.csrVal[t], lp.csrVal[p]
+			qt := lp.csrToCsc[t]
+			lp.csrToCsc[p], lp.csrToCsc[t] = qt, q
+			lp.csrPos[qt], lp.csrPos[q] = p, t
+		}
+	}
+}
+
+// syncPart brings the partition in line with the basis after changes not
+// made through setPart.
+func (lp *LP) syncPart() {
+	for j := 0; j < lp.n; j++ {
+		lp.setPart(j, lp.status[j] == Basic)
+	}
+	lp.partStale = false
+}
+
+func resizeIntsS(a []int, n int) []int {
+	if cap(a) < n {
+		return make([]int, n)
+	}
+	return a[:n]
+}
+
+func resizeFloatsS(a []float64, n int) []float64 {
+	if cap(a) < n {
+		return make([]float64, n)
+	}
+	return a[:n]
 }
 
 func (lp *LP) clearPivotRow(cands []int) {
@@ -463,6 +593,7 @@ func (lp *LP) clearPivotRow(cands []int) {
 
 // ftranCol computes B^-1 a_j into out (len m).
 func (lp *LP) ftranCol(j int, out []float64) {
+	lp.colOK = false
 	for i := range out[:lp.m] {
 		out[i] = 0
 	}
@@ -476,17 +607,58 @@ func (lp *LP) ftranCol(j int, out []float64) {
 	lp.colNZ = lp.fac.FTRANCol(out)
 }
 
+// ftranColDSE is ftranCol for column j into out, together with an FTRAN of
+// tau (in place, nonzeros in lp.rhoL). Both solves are hyper-sparse when
+// their densities allow it, otherwise they share one dense pass. The lists
+// of the nonzeros of the results are kept in lp.colL and lp.tauL.
+func (lp *LP) ftranColDSE(j int, out, tau []float64) {
+	clearVec(out[:lp.m], lp.colL, lp.colOK)
+	lp.colIn = lp.colIn[:0]
+	if j < lp.n {
+		for p, i := range lp.colIdx[j] {
+			out[i] = lp.colVal[j][p]
+		}
+		lp.colIn = append(lp.colIn, lp.colIdx[j]...)
+	} else {
+		out[j-lp.n] = -1
+		lp.colIn = append(lp.colIn, j-lp.n)
+	}
+	var tauNZ []int
+	if lp.fac.WouldHyper(lu.KindColumn, len(lp.colIn)) || lp.fac.WouldHyper(lu.KindDSE, len(lp.rhoL)) {
+		lp.colNZ = lp.fac.FTRANSp(out, lp.colIn, lu.KindColumn)
+		tauNZ = lp.fac.FTRANSp(tau, lp.rhoL, lu.KindDSE)
+	} else {
+		lp.colNZ, tauNZ = lp.fac.FTRANColDSE(out, tau)
+	}
+	lp.colL, lp.colOK = append(lp.colL[:0], lp.colNZ...), true
+	lp.tauL, lp.tauOK = append(lp.tauL[:0], tauNZ...), true
+}
+
+// clearVec zeroes v: only the listed entries when ok (the others are known
+// to be zero), all of them otherwise.
+func clearVec(v []float64, list []int, ok bool) {
+	if !ok {
+		clear(v)
+		return
+	}
+	for _, i := range list {
+		v[i] = 0
+	}
+}
+
 // TableauRow computes the row of B^-1 A for the basic variable at basis
 // position r, in original units: x_B[r] + sum_j alpha_j x_j = beta, for
 // nonbasic j (structural j < n, logical n+i). It returns the indices and
 // coefficients of nonbasic variables.
 func (lp *LP) TableauRow(r int) ([]int, []float64) {
 	rho := lp.rho
+	lp.rhoOK = false
 	for i := range rho[:lp.m] {
 		rho[i] = 0
 	}
 	rho[r] = 1
 	lp.fac.BTRAN(rho)
+	lp.partStale = true // the basis may have been changed from outside
 	cands := lp.pivotRow(rho)
 	sb := lp.sc[lp.basis[r]]
 	idx := make([]int, 0, len(cands))
@@ -540,3 +712,8 @@ func envFloatSimplex(name string, def float64) float64 {
 	}
 	return def
 }
+
+// rowColRatio: the pivot row is computed row-wise when the work (entries of
+// nonbasic columns in the rows with rho_i != 0) is below this fraction of
+// the nonbasic nonzeros (plus n/4), column-wise otherwise.
+var rowColRatio = envFloatSimplex("GOST_ROWCOL", 0.5)

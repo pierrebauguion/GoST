@@ -130,6 +130,9 @@ func (m *Model) WriteSolution(r *Result) string {
 			if name == "" {
 				name = fmt.Sprintf("x%d", j)
 			}
+			if x == 0 {
+				x = 0 // print -0 as 0
+			}
 			fmt.Fprintf(&b, "%s %.17g\n", name, x)
 		}
 	}

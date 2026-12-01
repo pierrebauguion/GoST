@@ -82,6 +82,30 @@ Outil en ligne de commande (pour les tests et benchmarks) :
 go run ./cmd/gost -time 60s testdata/p0201.mps.gz
 ```
 
+## Stabilité numérique
+
+Garanties et mécanismes (v0.8) :
+
+- **Vérification en unités d'origine** avant de déclarer un LP optimal (`internal/simplex/quality.go`) : violations primales relatives (bornes : par rapport à 1+|borne| ; lignes : activité recalculée depuis x, par rapport à 1 + max(|bornes|, max_j |a_ij x_j|)), infaisabilité duale (coûts réduits recalculés c − Aᵀy) et **écart à la borne lagrangienne** des duaux (objectif − min sur les bornes de (c − Aᵀy)x + yᵀr), relatif à 1+|objectif|. Si un seuil est dépassé (1e-7, 1e-7, 1e-9 ; `GOST_UNSCALEDPTOL`, `GOST_UNSCALEDDTOL`, `GOST_GAPTOL`) : refactorisation, tolérances du problème mis à l'échelle resserrées, reprise du simplexe (3 fois au plus) ; si une reprise échoue, la base optimale d'avant est réinstallée. `LP.Quality()` rend les mesures.
+- **Preuves d'infaisabilité et de non-bornitude complètes** : le test du ratio écarte les pivots |α| < 1e-7, mais une déclaration « infaisable » (simplexe dual) ou « non borné » (primal) est refaite en tenant compte des petits pivots (≥ 1e-11) quand ils pourraient réparer la ligne (une variable bornée de grande amplitude) — sauf déplacement absurde (> 1e9) d'une variable non bornée, signe de bruit d'arrondi. Un rayon trouvé avec des coûts perturbés est revérifié avec les vrais coûts.
+- **Pivots incohérents** (α de la ligne pivot ≠ α de la colonne après une factorisation fraîche) : seuil de pivot de la LU relevé (0,1 → 0,3 → 0,9), puis variable entrante exclue jusqu'au prochain changement de base, puis ligne sortante écartée ; jusqu'à 12 tentatives avant « numerical trouble ».
+- **MIP** : `Result.BoundViolation`, `RowViolation` (relatives) et `IntViolation` mesurées sur le modèle d'origine après postsolve.
+- **MPS au format fixe** (noms avec espaces, ex. forplan) lu quand le format libre échoue.
+
+Banc de stabilité (`stability_test.go`) : 91 LP Netlib + 35 relaxations MIPLIB, références HiGHS, chaque solution contrôlée en unités d'origine ; variantes avec lignes et colonnes multipliées par des puissances de 10 aléatoires (jusqu'à 10^±3 ou 10^±6) et avec une coupe sur l'objectif qui rend le LP infaisable (c x ≤ z* − 10⁻³(1+|z*|)) ou le laisse inchangé (+10⁻³).
+
+| Variante | v0.7 | v0.8 |
+|---|---|---|
+| telles quelles | 0 erreur | 0 erreur |
+| ×10^±3 | 0 | 0 (2 reprises) |
+| ×10^±6 | 80bau3b faux (+50 %, déclaré optimal), ganges 1e-6 de violation relative, dfl001 limite de temps | 80bau3b à 2e-5 près, ganges 1e-6, dfl001 limite de temps |
+| coupe infaisable | 0 | 0 |
+| coupe non serrante | mas76 déclaré infaisable, greenbeb déclaré non borné | 0 |
+| ×10^±3 + coupe infaisable | nesm « numerical trouble » | 0 |
+| ×10^±3 + coupe non serrante | maros déclaré non borné | 0 |
+
+(nw460 exclu : convention MPS différente pour les entiers sans borne, [0, ∞) pour GoST, [0, 1] pour HiGHS.) Une version courte tourne avec `go test` (`TestLPStabilityQuick` : 34 LP de testdata × 6 variantes, 3 s). Banc complet (références dans `testdata/stability_ref.json`) : `GOST_STAB=testdata/stability_ref.json GOST_STABDIRS=netlib:miplib [GOST_STABSCALE=k] [GOST_STABCUT=c] go test -run 'TestLPStability$' -v .` (Netlib : github.com/coin-or-tools/Data-Netlib).
+
 ## Architecture
 
 | Package | Rôle |
@@ -118,6 +142,28 @@ go run ./cmd/gost -time 60s testdata/p0201.mps.gz
 
 Objectifs identiques à HiGHS (écart relatif max 6e-8, sur pilot87).
 
+### Simplexe v0.7 (autre machine : 2 cœurs, plus lente ; 1 thread, sans presolve, meilleur de 3)
+
+| Instance | v0.6 | v0.7 | temps par itération | HiGHS 1.16 |
+|---|---|---|---|---|
+| 25fv47 | 0,28 s | 0,20 s | 89 → 68 µs | 0,18 s |
+| 80bau3b | 0,31 s | 0,23 s | 81 → 58 µs | 0,11 s |
+| bnl2 | 0,17 s | 0,13 s | 86 → 69 µs | 0,07 s |
+| degen3 | 0,30 s | 0,27 s | 132 → 118 µs | 0,17 s |
+| d2q06c | 1,60 s | 1,41 s | 244 → 219 µs | 1,00 s |
+| fit2p | 1,90 s | 1,57 s | 388 → 322 µs | 0,75 s |
+| greenbea | 1,65 s | 1,76 s | 198 → 216 µs | 0,51 s |
+| pilot | 1,68 s | 1,52 s | 330 → 300 µs | 0,96 s |
+| pilot87 | 6,06 s | 4,64 s | 697 → 455 µs | 4,82 s |
+| dfl001 | 13,7 s | 13,9 s | 649 → 650 µs | 10,1 s |
+| ganges | 0,05 s | 0,02 s | 36 → 18 µs | 0,01 s |
+| sctap3 | 0,04 s | 0,02 s | 37 → 18 µs | 0,01 s |
+| ship12l | 0,04 s | 0,03 s | 36 → 22 µs | 0,02 s |
+| sierra | 0,02 s | 0,01 s | 38 → 20 µs | 0,01 s |
+| **Total 22 instances** | **28,6–30,0 s** | **26,2–26,7 s** | | **19,3 s** |
+
+v0.7 : FTRAN/BTRAN **hypercreux** (recherche en profondeur des entrées atteignables dans L, U de Forrest–Tomlin, U^T, L^T, puis calcul sur elles seules ; choix dense/hypercreux par type de résolution selon la densité de l'entrée et l'historique des résultats, comme HiGHS), vecteurs de travail du simplexe dual (rho, colonne entrante, vecteur DSE, bascules de bornes) remis à zéro par leurs listes de non-zéros ; **matrice ligne partitionnée** (entrées des colonnes hors base en tête de chaque ligne, mise à jour à chaque changement de base) pour la ligne pivot ; **FTRAN fusionnée** de la colonne entrante et du vecteur DSE (un seul passage sur les facteurs quand elles sont denses) ; mise à jour primale, infaisabilités et poids DSE en une boucle ; boucles des résolutions triangulaires sans contrôles de bornes. Le temps par itération baisse de 10 à 50 % (×2 sur les LP très creux) ; les chemins de pivots changent, donc le nombre d'itérations aussi (dfl001 +2 %, pilot87 +17 %, cycle ×2) et l'arbre des MIP également (exemple `binpacking` : 0,3 s → 10 s, simple malchance de chemin : sur 30 graines, mêmes résultats d'ensemble). Mesures bruitées d'environ ±10 % sur cette machine.
+
 v0.6 : factorisation LU réécrite — matrice active stockée par colonnes avec valeurs (plus de recherches dans les lignes), recherche Markowitz sur colonnes **et** lignes (Suhl–Suhl complet), retrait paresseux des lignes pivots (valeurs d'origine pour les lignes jamais modifiées), **noyau dense** avec choix de Markowitz quand la sous-matrice active dépasse 15 % de densité ; FTRAN en espace des étapes, inverses des pivots, L^T indexé par lignes. Sur pilot87, factorisation 25 ms → 8 ms avec un tiers de remplissage en moins (L+U 87k → 58k). Les temps MIP varient de ±50 % selon les instances, car les arbres changent avec les pivots (misc07 repasse juste au-delà de 20 s, qnet1 1,3 s).
 
 v0.3 : mises à jour **Forrest–Tomlin** (au lieu des etas produit), nettoyage final par primal phase 2 sans bascules de bornes destructrices, perturbation amortie et détection de stagnation par rapport au meilleur objectif, cache des évaluations de colonnes dans Markowitz, listes de non-zéros issues de FTRAN, matrice contiguë pour la ligne pivot, tableau d'infaisabilités pour la tarification duale, vérification d'optimalité sans refactorisation quand peu de mises à jour, réutilisation de la factorisation quand la base d'un nœud est déjà installée.
@@ -148,7 +194,7 @@ Gap fermé à la racine (relaxation après coupes, avant branchement) : gesa2 81
 ## Feuille de route vers un niveau « commercial »
 
 0. **MIP** : analyse de conflits, coupes de flot plus fortes (fixnet6), probing et cliques, pool de coupes réutilisé dans l'arbre, colonnes dominées/parallèles et lignes parallèles au presolve (écart restant avec HiGHS sur bell3a et fixnet6).
-1. **Simplexe** : matrice ligne partitionnée (colonnes hors base) pour la ligne pivot, phase 1 duale plus courte (greenbea : 5 500 itérations contre 2 800 pour HiGHS), FTRAN/BTRAN hypercreux pour les problèmes très creux, tarification duale partielle/parallèle, crash basis, méthode de barrière (points intérieurs) + crossover.
+1. **Simplexe** : phase 1 duale plus courte (greenbea : 6 700–7 300 itérations de phase 1 contre ≈ 3 000 pour HiGHS), valeurs et bornes des variables de base rangées par position (accès mémoire contigus), primal simplex et CHUZR hypercreux, tarification duale partielle/parallèle, crash basis, méthode de barrière (points intérieurs) + crossover.
 2. **Presolve** : agrégation de doubletons, colonnes/lignes dominées et dupliquées, substitution de variables implicitement libres, détection de variables implicitement entières, sondage (probing) et graphe de conflits.
 3. **Coupes** : MIR/flow cover, lifted knapsack cover complet, clique, zéro-demi, implied bounds, pool de coupes global, coupes locales dans l'arbre.
 4. **Recherche** : parallélisme (arbre partagé entre goroutines, déterminisme optionnel), redémarrages, analyse de conflits, symétries (orbitopes).

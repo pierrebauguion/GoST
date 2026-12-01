@@ -1,10 +1,20 @@
 package simplex
 
 import (
+	"gost/internal/lu"
 	"math"
 	"sort"
 	"time"
 )
+
+// tinyPivot: smallest |alpha| considered by the ratio test when an
+// infeasibility claim has to be checked.
+var tinyPivot = envFloatSimplex("GOST_TINYPIVOT", 1e-11)
+
+// maxTinyMove: a variable with a tiny pivot and an infinite range is not
+// considered able to repair an infeasibility that would need a larger move
+// (scaled units).
+var maxTinyMove = envFloatSimplex("GOST_MAXTINYMOVE", 1e9)
 
 type ratioCand struct {
 	j     int
@@ -124,91 +134,136 @@ func (lp *LP) dualSimplex() Status {
 		}
 
 		// --- BTRAN: rho = e_r B^-1.
+		// The work vectors are cleared through the lists of their nonzeros
+		// (hyper-sparse solves never touch the other entries).
 		rho := lp.rho
-		for i := range rho[:m] {
-			rho[i] = 0
-		}
+		clearVec(rho[:m], lp.rhoL, lp.rhoOK)
 		rho[r] = 1
-		lp.fac.BTRAN(rho)
+		lp.unit = append(lp.unit[:0], r)
+		rhoNZ := lp.fac.BTRANSp(rho, lp.unit)
+		lp.rhoL, lp.rhoOK = append(lp.rhoL[:0], rhoNZ...), true
 		wr := 0.0
-		for _, v := range rho[:m] {
-			wr += v * v
+		for _, i := range rhoNZ {
+			wr += rho[i] * rho[i]
 		}
 		lp.w[r] = wr
 
 		// --- Pivot row.
-		cj := lp.pivotRow(rho)
+		cj := lp.pivotRowNZ(rho, lp.rhoL)
 
 		// --- Ratio test (BFRT + Harris).
-		cands = cands[:0]
-		for _, j := range cj {
-			a := lp.alphaRow[j]
-			v := dir * a
-			if math.Abs(a) < lp.PivotTol {
-				continue
-			}
-			if lp.lb[j] == lp.ub[j] {
-				continue // fixed variables never block
-			}
-			dj := lp.d[j]
-			switch lp.status[j] {
-			case AtLower:
-				if v > 0 {
-					cands = append(cands, ratioCand{j, math.Max(dj, 0) / v, math.Abs(a)})
+		//
+		// Candidates with |alpha_j| below the pivot tolerance are left out,
+		// as they make unstable pivots. But an infeasibility claim (no
+		// candidate, or all breakpoints passed) must account for every
+		// nonbasic variable: a tiny alpha times a wide range can repair the
+		// row. So when the claim is made while such variables were left
+		// out, the ratio test is redone with them (tolerance 1e-11).
+		pivTol := lp.PivotTol
+		var slope float64
+		var start int
+		var sorted bool
+		for pass := 0; ; pass++ {
+			cands = cands[:0]
+			skipped := false
+			tinyRange, tinyInf := 0.0, false // what the skipped variables could repair
+			for _, j := range cj {
+				a := lp.alphaRow[j]
+				v := dir * a
+				if lp.lb[j] == lp.ub[j] {
+					continue // fixed variables never block
 				}
-			case AtUpper:
-				if v < 0 {
-					cands = append(cands, ratioCand{j, math.Min(dj, 0) / v, math.Abs(a)})
-				}
-			case AtZero:
-				cands = append(cands, ratioCand{j, 0, math.Abs(a) * 1e3}) // prefer free vars
-			}
-		}
-		if len(cands) == 0 {
-			if lp.Debug {
-				println("dual: no candidates; row", r, "var", p, "x", lp.x[p], "lb", lp.lb[p], "ub", lp.ub[p], "ncj", len(cj))
-			}
-			lp.clearPivotRow(cj)
-			return Infeasible
-		}
-		// BFRT: pass breakpoints in increasing ratio order using repeated
-		// selection (cheap when few flips happen; sort if many).
-		slope := delta
-		flips = flips[:0]
-		start := 0
-		sorted := false
-		for start < len(cands) {
-			if !sorted {
-				if start >= 32 {
-					rest := cands[start:]
-					sort.Slice(rest, func(a, b int) bool { return rest[a].ratio < rest[b].ratio })
-					sorted = true
-				} else {
-					mi := start
-					for k := start + 1; k < len(cands); k++ {
-						if cands[k].ratio < cands[mi].ratio {
-							mi = k
-						}
-					}
-					cands[start], cands[mi] = cands[mi], cands[start]
-				}
-			}
-			c := cands[start]
-			j := c.j
-			if lp.status[j] != AtZero && !math.IsInf(lp.lb[j], -1) && !math.IsInf(lp.ub[j], 1) {
-				ns := slope - c.abs*(lp.ub[j]-lp.lb[j])
-				if ns > lp.PrimalTol {
-					slope = ns
-					flips = append(flips, j)
-					start++
+				if len(lp.tabooList) > 0 && lp.taboo[j] {
 					continue
 				}
+				improving := lp.status[j] == AtZero || (lp.status[j] == AtLower && v > 0) || (lp.status[j] == AtUpper && v < 0)
+				if !improving {
+					continue
+				}
+				// A variable with a tiny alpha and an infinite range could
+				// only repair the row by an absurdly large move when the
+				// infeasibility is large: such alphas are rounding noise.
+				unboundedMove := lp.status[j] == AtZero || math.IsInf(lp.lb[j], -1) || math.IsInf(lp.ub[j], 1)
+				if math.Abs(a) < lp.PivotTol && unboundedMove && delta/math.Abs(a) > maxTinyMove {
+					continue
+				}
+				if math.Abs(a) < pivTol {
+					if math.Abs(a) >= tinyPivot {
+						skipped = true
+						if unboundedMove {
+							tinyInf = true
+						} else {
+							tinyRange += math.Abs(a) * (lp.ub[j] - lp.lb[j])
+						}
+					}
+					continue
+				}
+				dj := lp.d[j]
+				switch lp.status[j] {
+				case AtLower:
+					cands = append(cands, ratioCand{j, math.Max(dj, 0) / v, math.Abs(a)})
+				case AtUpper:
+					cands = append(cands, ratioCand{j, math.Min(dj, 0) / v, math.Abs(a)})
+				case AtZero:
+					cands = append(cands, ratioCand{j, 0, math.Abs(a) * 1e3}) // prefer free vars
+				}
 			}
-			break
+			// BFRT: pass breakpoints in increasing ratio order using
+			// repeated selection (cheap when few flips happen; sort if many).
+			slope = delta
+			flips = flips[:0]
+			start = 0
+			sorted = false
+			for start < len(cands) {
+				if !sorted {
+					if start >= 32 {
+						rest := cands[start:]
+						sort.Slice(rest, func(a, b int) bool { return rest[a].ratio < rest[b].ratio })
+						sorted = true
+					} else {
+						mi := start
+						for k := start + 1; k < len(cands); k++ {
+							if cands[k].ratio < cands[mi].ratio {
+								mi = k
+							}
+						}
+						cands[start], cands[mi] = cands[mi], cands[start]
+					}
+				}
+				c := cands[start]
+				j := c.j
+				if lp.status[j] != AtZero && !math.IsInf(lp.lb[j], -1) && !math.IsInf(lp.ub[j], 1) {
+					ns := slope - c.abs*(lp.ub[j]-lp.lb[j])
+					if ns > lp.PrimalTol {
+						slope = ns
+						flips = append(flips, j)
+						start++
+						continue
+					}
+				}
+				break
+			}
+			if start < len(cands) || !skipped || pass > 0 {
+				break
+			}
+			if !tinyInf && slope-tinyRange > lp.PrimalTol {
+				break // the skipped variables cannot repair the row either
+			}
+			if lp.Debug {
+				mx := 0.0
+				for _, j := range cj {
+					if a := math.Abs(lp.alphaRow[j]); a < lp.PivotTol {
+						mx = math.Max(mx, a)
+					}
+				}
+				println("dual tiny retry: slope", slope, "tinyRange", tinyRange, "tinyInf", tinyInf, "max tiny |a|", mx)
+			}
+			pivTol = tinyPivot
+			lp.StatTinyRetry++
 		}
 		if start >= len(cands) {
 			if lp.Debug {
-				println("dual: all flipped; slope", slope, "delta", delta, "ncands", len(cands))
+				println("dual: all flipped or no candidate; slope", slope, "delta", delta, "ncands", len(cands), "row", r, "var", p)
 			}
 			// All breakpoints passed: dual unbounded => primal infeasible.
 			lp.clearPivotRow(cj)
@@ -247,15 +302,41 @@ func (lp *LP) dualSimplex() Status {
 
 		alphaQ := lp.alphaRow[q]
 
-		// --- FTRAN entering column.
+		// --- FTRAN of the entering column, together with the FTRAN of rho
+		// needed by the DSE weight update (one pass over the factors).
 		acol := lp.col
-		lp.ftranCol(q, acol)
+		tau := lp.tau
+		clearVec(tau[:m], lp.tauL, lp.tauOK)
+		for _, i := range lp.rhoL {
+			tau[i] = rho[i]
+		}
+		lp.ftranColDSE(q, acol, tau)
 		if math.Abs(acol[r]-alphaQ) > 1e-6*(1+math.Abs(alphaQ)) || math.Abs(acol[r]) < 1e-11 {
+			if lp.Debug {
+				println("dual trouble: row", r, "q", q, "alpha row", alphaQ, "alpha col", acol[r], "updates", lp.fac.NumUpdates())
+			}
 			lp.clearPivotRow(cj)
 			numTrouble++
 			lp.StatTrouble++
-			if numTrouble > 5 {
+			if numTrouble > 12 {
 				return Numerical
+			}
+			// Recovery: a fresh factorization first; if the factorization
+			// was already fresh, a more stable LU (larger pivot threshold);
+			// then, if the mismatch persists, the entering variable is
+			// excluded from the ratio tests until the next basis change, and
+			// after that the leaving row too.
+			if lp.fac.NumUpdates() == 0 {
+				switch {
+				case lp.fac.Threshold < 0.9:
+					lp.fac.Threshold = math.Min(0.9, 3*lp.fac.Threshold)
+					lp.StatThreshold++
+				case !lp.taboo[q]:
+					lp.taboo[q] = true
+					lp.tabooList = append(lp.tabooList, q)
+				default:
+					lp.pinf[r] = 0 // skipped by the pricing until recomputed
+				}
 			}
 			if !lp.refactor() {
 				return Numerical
@@ -293,10 +374,8 @@ func (lp *LP) dualSimplex() Status {
 
 		// --- Bound flips.
 		if len(flips) > 0 {
-			b := lp.col2
-			for i := range b[:m] {
-				b[i] = 0
-			}
+			b := lp.col2 // all zero outside this block
+			lp.flipIn = lp.flipIn[:0]
 			for _, j := range flips {
 				var dx float64
 				if lp.status[j] == AtLower {
@@ -310,13 +389,18 @@ func (lp *LP) dualSimplex() Status {
 				if j < lp.n {
 					for pp, i := range lp.colIdx[j] {
 						b[i] += lp.colVal[j][pp] * dx
+						lp.flipIn = append(lp.flipIn, i)
 					}
 				} else {
 					b[j-lp.n] -= dx
+					lp.flipIn = append(lp.flipIn, j-lp.n)
 				}
 			}
-			for _, k := range lp.fac.FTRANNZ(b) {
+			// A row may be listed twice, and an entry may cancel to zero:
+			// both are fine for the solve.
+			for _, k := range lp.fac.FTRANSp(b, lp.flipIn, lu.KindAux) {
 				lp.x[lp.basis[k]] -= b[k]
+				b[k] = 0
 				lp.updPinf(k)
 			}
 		}
@@ -329,39 +413,48 @@ func (lp *LP) dualSimplex() Status {
 			bound = lp.lb[p]
 		}
 		thetaP := (lp.x[p] - bound) / arq
+		// --- Primal update, infeasibilities and DSE weights, in one pass
+		// over the nonzeros of the entering column.
 		colNZ := lp.colNZ
-		for _, k := range colNZ {
-			lp.x[lp.basis[k]] -= thetaP * acol[k]
-		}
-		defer0 := colNZ
-		lp.x[q] += thetaP
-		lp.x[p] = bound
-
-		// --- DSE weight update.
-		tau := lp.tau
-		copy(tau[:m], rho[:m])
-		lp.fac.FTRAN(tau)
+		x, basis, lbv, ubv, pinf, wv := lp.x, lp.basis, lp.lb, lp.ub, lp.pinf, lp.w
+		ptol := lp.PrimalTol
 		for _, k := range colNZ {
 			if k == r {
 				continue
 			}
-			kap := acol[k] / arq
-			wk := lp.w[k] + kap*(kap*wr-2*tau[k])
+			ak := acol[k]
+			j := basis[k]
+			xj := x[j] - thetaP*ak
+			x[j] = xj
+			var inf float64
+			if xj < lbv[j]-ptol {
+				inf = lbv[j] - xj
+			} else if xj > ubv[j]+ptol {
+				inf = xj - ubv[j]
+			}
+			pinf[k] = inf * inf
+			kap := ak / arq
+			wk := wv[k] + kap*(kap*wr-2*tau[k])
 			if wk < 1e-4 {
 				wk = 1e-4
 			}
-			lp.w[k] = wk
+			wv[k] = wk
 		}
-		lp.w[r] = math.Max(wr/(arq*arq), 1e-4)
+		x[q] += thetaP
+		x[p] = bound
+		wv[r] = math.Max(wr/(arq*arq), 1e-4)
 
 		// --- Basis change.
 		lp.basis[r] = q
 		lp.pos[q] = r
 		lp.pos[p] = -1
 		lp.status[q] = Basic
-		for _, k := range defer0 {
-			lp.updPinf(k)
+		lp.setPart(q, true)
+		lp.setPart(p, false)
+		for _, j := range lp.tabooList {
+			lp.taboo[j] = false
 		}
+		lp.tabooList = lp.tabooList[:0]
 		lp.updPinf(r)
 		if dir > 0 {
 			lp.status[p] = AtUpper

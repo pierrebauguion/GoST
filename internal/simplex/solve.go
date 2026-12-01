@@ -3,13 +3,36 @@ package simplex
 import (
 	"math"
 	"os"
+	"time"
 )
 
 // Solve optimizes the LP from the current basis (warm start). It chooses the
 // dual simplex when the basis is dual feasible (after bound flips) and the
 // primal simplex otherwise, then removes any cost perturbation and cleans up.
-func (lp *LP) Solve() Status {
+func (lp *LP) Solve() (result Status) {
 	lp.Iter = 0
+	// Tolerances tightened by the accuracy recovery are restored on exit.
+	// If a recovery round fails (it should not, but tighter tolerances are
+	// harder to meet), the optimal basis found before it is reinstated.
+	savePT, saveDT, savePol := lp.PrimalTol, lp.DualTol, lp.PolishTol
+	nRecover := 0
+	var safe *Basis
+	var safeQ Quality
+	defer func() {
+		lp.PrimalTol, lp.DualTol, lp.PolishTol = savePT, saveDT, savePol
+		if safe != nil && result != Optimal && result != TimeLimit && result != IterLimit {
+			lp.SetBasis(*safe)
+			lp.removePerturbation()
+			if lp.factorize() {
+				lp.computePrimal()
+				lp.computeDual()
+				lp.quality = safeQ
+				result = Optimal
+			}
+		}
+	}()
+	lp.quality = Quality{}
+	lp.partStale = true // the basis may have been changed from outside
 	defer func() { lp.TotalIter += lp.Iter }()
 
 	if lp.needFactor {
@@ -24,6 +47,7 @@ func (lp *LP) Solve() Status {
 
 	var st Status
 	triedPhase1 := false
+	unbRetried := false
 	cleanup := false // primal feasible point: avoid bound flips that break it
 	// Warm start from a primal feasible but dual infeasible basis (typically
 	// after columns were added by pricing, or after a cost change): continue
@@ -122,7 +146,39 @@ func (lp *LP) Solve() Status {
 				}
 				lp.polish()
 				lp.warm = true
-				return Optimal
+				// Verify in the original units; tighten the scaled
+				// tolerances and resume when the solution is not accurate
+				// enough.
+				pinf, dinf, gap := lp.measureQuality()
+				lp.quality.PrimalInf, lp.quality.DualInf, lp.quality.Gap = pinf, dinf, gap
+				if (pinf <= UnscaledPrimalTol && dinf <= UnscaledDualTol && gap <= GapTol) || nRecover >= 3 || !lp.Deadline.IsZero() && time.Now().After(lp.Deadline) {
+					return Optimal
+				}
+				nRecover++
+				if safe == nil {
+					b := lp.GetBasis()
+					safe, safeQ = &b, lp.quality
+				}
+				if lp.Debug {
+					println("unscaled check: pinf", pinf, "dinf", dinf, "gap", gap, "recovery", nRecover)
+				}
+				lp.quality.Tightened++
+				if pinf > UnscaledPrimalTol {
+					lp.PrimalTol = math.Max(lp.PrimalTol*math.Max(0.01, UnscaledPrimalTol/pinf), 1e-12)
+				}
+				if dinf > UnscaledDualTol || gap > GapTol {
+					f := 0.01
+					if dinf > UnscaledDualTol {
+						f = math.Max(f, UnscaledDualTol/dinf)
+					}
+					lp.DualTol = math.Max(lp.DualTol*f, 1e-12)
+					lp.PolishTol = math.Min(lp.PolishTol, lp.DualTol/10)
+				}
+				if !lp.refactor() {
+					return Numerical
+				}
+				lp.warm = false
+				continue
 			}
 			lp.removePerturbation()
 			if !lp.refactor() {
@@ -148,6 +204,16 @@ func (lp *LP) Solve() Status {
 			return Infeasible
 		case Cutoff:
 			return Cutoff
+		case Unbounded:
+			// A ray found with perturbed (or shifted) costs may not be one
+			// for the true costs: check without the perturbation.
+			if lp.perturbed && !unbRetried {
+				unbRetried = true
+				lp.removePerturbation()
+				lp.computeDual()
+				continue
+			}
+			return Unbounded
 		default:
 			if lp.perturbed {
 				lp.removePerturbation()

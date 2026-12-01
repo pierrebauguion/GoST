@@ -3,6 +3,7 @@ package mps
 
 import (
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"fmt"
 	"io"
@@ -57,9 +58,46 @@ type colInfo struct {
 	upSet  bool
 }
 
-// Read parses an MPS model from r.
+// Read parses an MPS model from r. Free format is tried first; if it
+// fails, the model is read again in fixed format (fields at fixed columns,
+// names may then contain spaces, as in some Netlib files).
 func Read(r io.Reader) (*gost.Model, error) {
-	sc := bufio.NewScanner(r)
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+	m, err := read(data, false)
+	if err != nil {
+		if m2, err2 := read(data, true); err2 == nil {
+			return m2, nil
+		}
+	}
+	return m, err
+}
+
+// fixedFields splits a data line of a fixed-format MPS file: fields at
+// columns 2-3, 5-12, 15-22, 25-36, 40-47 and 50-61 (1-based); empty fields
+// are dropped.
+func fixedFields(line string) []string {
+	bounds := [][2]int{{1, 3}, {4, 12}, {14, 22}, {24, 36}, {39, 47}, {49, 61}}
+	var f []string
+	for k, b := range bounds {
+		if b[0] >= len(line) {
+			break
+		}
+		e := min(b[1], len(line))
+		if k == len(bounds)-1 {
+			e = len(line) // the last field runs to the end of the line
+		}
+		if v := strings.TrimSpace(line[b[0]:e]); v != "" {
+			f = append(f, v)
+		}
+	}
+	return f
+}
+
+func read(data []byte, fixed bool) (*gost.Model, error) {
+	sc := bufio.NewScanner(bytes.NewReader(data))
 	sc.Buffer(make([]byte, 1<<20), 1<<26)
 	var (
 		name     string
@@ -104,7 +142,11 @@ func Read(r io.Reader) (*gost.Model, error) {
 			}
 			continue
 		}
+		line = strings.TrimRight(line, "\r")
 		f := strings.Fields(line)
+		if fixed {
+			f = fixedFields(line)
+		}
 		if len(f) == 0 {
 			continue
 		}

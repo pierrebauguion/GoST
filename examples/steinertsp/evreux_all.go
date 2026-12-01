@@ -436,6 +436,7 @@ type listResult struct {
 	optimal, bound       float64
 	method               string // single, hk, mip
 	optOrder             []string
+	solveTime            time.Duration // time to compute the optimal walk
 }
 
 // atspHeldKarp solves the ATSP on the cost matrix c (node 0 = start) by
@@ -684,6 +685,7 @@ func evaluate(w *warehouse, r pickRecord, dExit, dDepot [][]float64) listResult 
 	}
 	res.recorded, res.firstOrder = walk(recOrder), walk(first)
 	// Optimal walk.
+	t0 := time.Now()
 	var order []int
 	switch {
 	case k == 1:
@@ -704,6 +706,7 @@ func evaluate(w *warehouse, r pickRecord, dExit, dDepot [][]float64) listResult 
 	for _, v := range order {
 		res.optOrder = append(res.optOrder, w.aisles[nodes[v-1]].code)
 	}
+	res.solveTime = time.Since(t0)
 	return res
 }
 
@@ -820,17 +823,17 @@ func evreuxAll(path string) {
 		panic(err)
 	}
 	bw := bufio.NewWriter(f)
-	fmt.Fprintln(bw, "pick_list,start,picks,seconds,status,zone,visits,distinct_aisles,revisits,depot,recorded_m,no_revisit_m,optimal_m,bound_m,saving_m,saving_pct,method,recorded_order,optimal_order")
+	fmt.Fprintln(bw, "pick_list,start,picks,seconds,status,zone,visits,distinct_aisles,revisits,depot,recorded_m,no_revisit_m,optimal_m,bound_m,saving_m,saving_pct,method,solve_ms,recorded_order,optimal_order")
 	for _, r := range results {
 		saving, pct := 0.0, 0.0
 		if r.status == "ok" {
 			saving = r.recorded - r.optimal
 			pct = 100 * saving / r.recorded
 		}
-		fmt.Fprintf(bw, "%s,%s,%d,%d,%s,%s,%d,%d,%d,%d,%.1f,%.1f,%.1f,%.1f,%.1f,%.2f,%s,%s,%s\n",
+		fmt.Fprintf(bw, "%s,%s,%d,%d,%s,%s,%d,%d,%d,%d,%.1f,%.1f,%.1f,%.1f,%.1f,%.2f,%s,%.1f,%s,%s\n",
 			r.rec.id, r.rec.start, r.rec.picks, r.rec.seconds, r.status, r.zone, len(r.rec.visits),
 			r.distinct, r.revisits, r.depot, r.recorded, r.firstOrder, r.optimal, r.bound, saving, pct,
-			r.method, strings.Join(r.rec.visits, " "), strings.Join(r.optOrder, " "))
+			r.method, float64(r.solveTime.Microseconds())/1000, strings.Join(r.rec.visits, " "), strings.Join(r.optOrder, " "))
 	}
 	bw.Flush()
 	f.Close()
