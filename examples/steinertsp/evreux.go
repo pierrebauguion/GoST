@@ -54,3 +54,9 @@ var pickList = []int{116, 121, 130, 124, 138, 137, 143, 157, 119, 114, 112, 113,
 // pil_db6yk5ctmh22dmmp — 40 picks, 6 aisles, Geeli zone (3E22–3E27).
 // 3E12_13_A, 3E16_17_B, 3E24_25_B, 3E26_27_A, 3E24_25_A, 3E22_23_A
 var pickListGeeli = []int{116, 121, 129, 130, 128, 126}
+
+// Pick level of the two lists above (2026-10-13, staging.picks + atlas.locations):
+// aisle:position (per mille from the aisle start coordinates), in the
+// recorded order; used by the check of the free model (evreux_free.go).
+var pickListPicks = "3E12_13_A:700.3E16_17_B:440.3E26_27_A:600.3E20_21_A:440.3E34_35_A:960.3E34_35_A:670.3E34_35_A:480.3E32_33_B:960.3E38_39_B:110.4P01:698.4P01:603.4P01:159.3E14_15_B:560.3E10_11_A:590.3E08_09_A:1000.3E08_09_B:0.3E08_09_B:40.3E10_11_B:220"
+var pickListGeeliPicks = "3E12_13_A:800.3E12_13_A:700.3E12_13_A:500.3E12_13_A:400.3E12_13_A:300.3E12_13_A:200.3E16_17_B:110.3E16_17_B:780.3E24_25_B:190.3E26_27_A:700.3E26_27_A:630.3E26_27_A:400.3E26_27_A:150.3E26_27_A:0.3E24_25_A:40.3E24_25_A:150.3E24_25_A:630.3E24_25_A:740.3E24_25_A:890.3E24_25_A:960.3E22_23_A:1000.3E22_23_A:890.3E22_23_A:850.3E22_23_A:700.3E22_23_A:630.3E22_23_A:560.3E22_23_A:480.3E22_23_A:410.3E22_23_A:370.3E22_23_A:330.3E22_23_A:300.3E22_23_A:190.3E22_23_A:70"

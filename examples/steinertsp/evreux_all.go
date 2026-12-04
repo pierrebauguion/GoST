@@ -249,6 +249,9 @@ func buildWarehouse() *warehouse {
 			a.exit = w.cell(a.qx+ux*portOffset, a.qy+uy*portOffset)
 			a.cost = L + 2*portOffset
 			w.extra[a.entry] = append(w.extra[a.entry], wEdge{a.exit, a.cost})
+			if freeMode {
+				w.extra[a.exit] = append(w.extra[a.exit], wEdge{a.entry, a.cost})
+			}
 		}
 		special = append(special, a.entry, a.exit)
 	}
@@ -388,6 +391,7 @@ type pickRecord struct {
 	id, start      string
 	picks, seconds int
 	visits         []string // aisle codes in the recorded order
+	pos            []int    // position of every visit along its aisle (per mille), -1 if unknown
 }
 
 // readPickLists parses the data file (format in its header).
@@ -418,8 +422,14 @@ func readPickLists(path string) ([]pickRecord, error) {
 		r.picks, _ = strconv.Atoi(fs[1])
 		r.seconds, _ = strconv.Atoi(fs[2])
 		for _, s := range strings.Split(fs[4], ".") {
-			k, _ := strconv.Atoi(s)
+			a, pm, found := strings.Cut(s, ":")
+			k, _ := strconv.Atoi(a)
 			r.visits = append(r.visits, dict[k])
+			p := -1
+			if found {
+				p, _ = strconv.Atoi(pm)
+			}
+			r.pos = append(r.pos, p)
 		}
 		out = append(out, r)
 	}
@@ -437,6 +447,7 @@ type listResult struct {
 	optimal, bound       float64
 	method               string // single, hk, mip
 	optOrder             []string
+	recPts, optPts       []pickPoint   // free model: pick points in recorded / optimal order
 	solveTime            time.Duration // time to compute the optimal walk
 }
 
@@ -711,6 +722,14 @@ func evaluate(w *warehouse, r pickRecord, dExit, dDepot [][]float64) listResult 
 	return res
 }
 
+// evalList evaluates one list in the one-way or the two-way model.
+func evalList(w *warehouse, r pickRecord, dExit, dPort, dDepot [][]float64) listResult {
+	if freeMode {
+		return evaluateFree(w, r, dPort, dDepot)
+	}
+	return evaluate(w, r, dExit, dDepot)
+}
+
 // evreuxAll runs the whole evaluation.
 func evreuxAll(path string) {
 	t0 := time.Now()
@@ -742,8 +761,13 @@ func evreuxAll(path string) {
 		g.Close()
 	}
 
-	// Distances from every aisle exit and every depot.
+	// Distances from every aisle exit and every depot (free model: from
+	// both ports of every aisle, dPort[2i] = entry, dPort[2i+1] = exit).
 	dExit := make([][]float64, len(w.aisles))
+	var dPort [][]float64
+	if freeMode {
+		dPort = make([][]float64, 2*len(w.aisles))
+	}
 	dDepot := make([][]float64, len(w.depots))
 	var wg sync.WaitGroup
 	jobs := make(chan int)
@@ -754,6 +778,10 @@ func evreuxAll(path string) {
 			for j := range jobs {
 				if j < len(w.aisles) {
 					dExit[j] = w.dijkstra(w.aisles[j].exit)
+					if freeMode {
+						dPort[2*j+1] = dExit[j]
+						dPort[2*j] = w.dijkstra(w.aisles[j].entry)
+					}
 				} else {
 					dDepot[j-len(w.aisles)] = w.dijkstra(w.depots[j-len(w.aisles)])
 				}
@@ -765,6 +793,7 @@ func evreuxAll(path string) {
 	}
 	close(jobs)
 	wg.Wait()
+	freeDPort = dPort
 	fmt.Printf("distances computed in %v\n", time.Since(t0).Round(time.Millisecond))
 
 	// Aisles never reached from depot 0 (diagnostic).
@@ -780,13 +809,26 @@ func evreuxAll(path string) {
 	for _, pl := range []struct {
 		name  string
 		nodes []int
-	}{{"pil_db6yrpjfms75r10r", pickList}, {"pil_db6yk5ctmh22dmmp", pickListGeeli}} {
+		picks string
+	}{{"pil_db6yrpjfms75r10r", pickList, pickListPicks}, {"pil_db6yk5ctmh22dmmp", pickListGeeli, pickListGeeliPicks}} {
 		r := pickRecord{id: pl.name}
-		for _, v := range pl.nodes {
-			r.visits = append(r.visits, evreuxNodeCode[v])
+		if freeMode {
+			for _, t := range strings.Split(pl.picks, ".") {
+				code, pm, _ := strings.Cut(t, ":")
+				v, _ := strconv.Atoi(pm)
+				r.visits, r.pos = append(r.visits, code), append(r.pos, v)
+			}
+		} else {
+			for _, v := range pl.nodes {
+				r.visits = append(r.visits, evreuxNodeCode[v])
+			}
 		}
-		e := evaluate(w, r, dExit, dDepot)
-		fmt.Printf("check %s: recorded %.1f m, optimal %.1f m (%s)\n", pl.name, e.recorded, e.optimal, e.status)
+		e := evalList(w, r, dExit, dPort, dDepot)
+		unit := "aisles"
+		if freeMode {
+			unit = "points"
+		}
+		fmt.Printf("check %s: recorded %.1f m, optimal %.1f m (%s, %d %s)\n", pl.name, e.recorded, e.optimal, e.status, e.distinct, unit)
 	}
 
 	lists, err := readPickLists(path)
@@ -802,7 +844,7 @@ func evreuxAll(path string) {
 		go func() {
 			defer wg.Done()
 			for i := range jobs {
-				results[i] = evaluate(w, lists[i], dExit, dDepot)
+				results[i] = evalList(w, lists[i], dExit, dPort, dDepot)
 				mu.Lock()
 				done++
 				if done%1000 == 0 {
@@ -819,7 +861,11 @@ func evreuxAll(path string) {
 	wg.Wait()
 
 	// --- CSV -------------------------------------------------------------------
-	csvPath := outputPath("evreux_all_results.csv")
+	suffix := ""
+	if freeMode {
+		suffix = "_free"
+	}
+	csvPath := outputPath("evreux_all_results" + suffix + ".csv")
 	f, err := os.Create(csvPath)
 	if err != nil {
 		panic(err)
@@ -872,7 +918,7 @@ func evreuxAll(path string) {
 	fmt.Printf("already optimal: %d (%.1f %%), median saving %.1f %%, p90 %.1f %%; MIP solves %d (%d not proven optimal)\n",
 		nOpt, 100*float64(nOpt)/float64(n), pcts[len(pcts)/2], pcts[len(pcts)*9/10], nMIP, nGap)
 	// --- Floor plan with the most improved lists ----------------------------------
-	htmlPath := outputPath("evreux_all_plan.html")
+	htmlPath := outputPath("evreux_all_plan" + suffix + ".html")
 	if err := writeAllPlanHTML(htmlPath, w, pickShowcase(results)); err != nil {
 		panic(err)
 	}

@@ -103,6 +103,16 @@ func writeAllPlanHTML(path string, w *warehouse, views []listResult) error {
 	zoneColor := map[string]string{"c1_cava": "#8d6e63", "c1_aigle": "#a1887f", "c1_toz": "#bcaaa4",
 		"c2": "#5c6bc0", "c3": "#9e9e9e", "c4": "#26a69a", "c5": "#ab47bc", "c5bis": "#ce93d8", "c6_meca": "#ce93d8"}
 
+	intro := `Whole-warehouse grid model (evreux_all.go): racks in grey, aisles coloured by zone with their one-way direction (arrow),
+an aisle is always walked end to end. Orange dashed: the walk actually done (aisles in the recorded order); green: the optimal walk
+visiting the same aisles. Numbers: visit order (orange = recorded, green = optimal). Black square: cart zone (start and end).`
+	unit := "aisles"
+	if freeMode {
+		intro = `Free model (evreux_free.go): racks in grey, aisles coloured by zone, walked in both directions, and the picker may turn back
+inside an aisle. Red dots: the pick positions. Orange dashed: the walk actually done (picks in the recorded order); green: the optimal walk
+through the same positions. Numbers: visit order (orange = recorded, green = optimal). Black square: cart zone (start and end).`
+		unit = "points"
+	}
 	var b strings.Builder
 	b.WriteString(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Evreux: most improved pick lists</title>
 <style>
@@ -119,14 +129,12 @@ select,button{font-size:14px;margin-right:8px}
 #anim{font-variant-numeric:tabular-nums}
 </style></head><body>
 <h2>Evreux (EU-FRA-002): the pick lists that gain the most, week of 2026-11-16</h2>
-<p>Whole-warehouse grid model (evreux_all.go): racks in grey, aisles coloured by zone with their one-way direction (arrow),
-an aisle is always walked end to end. Orange dashed: the walk actually done (aisles in the recorded order); green: the optimal walk
-visiting the same aisles. Numbers: visit order (orange = recorded, green = optimal). Black square: cart zone (start and end).
+<p>` + intro + `
 Mouse wheel: zoom, drag: move. <b>Animate</b> runs both pickers at the same speed.</p>
 <div><select id="sel" onchange="show(+this.value)">`)
 	for i, r := range views {
-		fmt.Fprintf(&b, `<option value="%d">%s (%s, %d aisles): %.0f → %.0f m (−%.0f%%)</option>`, i, html.EscapeString(r.rec.id), r.zone,
-			r.distinct, r.recorded, r.optimal, 100*(r.recorded-r.optimal)/r.recorded)
+		fmt.Fprintf(&b, `<option value="%d">%s (%s, %d %s): %.0f → %.0f m (−%.0f%%)</option>`, i, html.EscapeString(r.rec.id), r.zone,
+			r.distinct, unit, r.recorded, r.optimal, 100*(r.recorded-r.optimal)/r.recorded)
 	}
 	b.WriteString(`</select>
 <label><input type="checkbox" id="cAct" checked onchange="upd()"> recorded</label>
@@ -174,7 +182,9 @@ Mouse wheel: zoom, drag: move. <b>Animate</b> runs both pickers at the same spee
 			fmt.Fprintf(&b, `<circle cx="%.1f" cy="%.1f" r="2" fill="%s"><title>%s</title></circle>`, x1, y1, col, a.code)
 		} else {
 			fmt.Fprintf(&b, `<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f" stroke="%s" stroke-width="2" opacity=".6"><title>%s (%s)</title></line>`, x1, y1, x2, y2, col, a.code, a.zone)
-			fmt.Fprintf(&b, `<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f" stroke="none" marker-end="url(#ad)"/>`, x1, y1, (x1+x2)/2, (y1+y2)/2)
+			if !freeMode {
+				fmt.Fprintf(&b, `<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f" stroke="none" marker-end="url(#ad)"/>`, x1, y1, (x1+x2)/2, (y1+y2)/2)
+			}
 		}
 		if zc[a.zone] == nil {
 			zc[a.zone] = &acc{}
@@ -198,8 +208,16 @@ Mouse wheel: zoom, drag: move. <b>Animate</b> runs both pickers at the same spee
 	js.WriteString("const views = [")
 	for i, r := range views {
 		cache := map[int][]int32{}
-		actPts, actLen := walkPoints(w, r.depot, r.rec.visits, cache)
-		optPts, optLen := walkPoints(w, r.depot, r.optOrder, cache)
+		var actPts, optPts [][2]float64
+		var actLen, optLen float64
+		if freeMode {
+			actPts = walkPointsFree(w, r.depot, r.recPts, freeDPort, cache)
+			optPts = walkPointsFree(w, r.depot, r.optPts, freeDPort, cache)
+			actLen, optLen = polylineLength(actPts), polylineLength(optPts)
+		} else {
+			actPts, actLen = walkPoints(w, r.depot, r.rec.visits, cache)
+			optPts, optLen = walkPoints(w, r.depot, r.optOrder, cache)
+		}
 		fmt.Fprintf(&b, `<g class="view%s">`, map[bool]string{true: "", false: " hide"}[i == 0])
 		bx0, by0, bx1, by1 := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
 		for k, wk := range []struct {
@@ -217,7 +235,14 @@ Mouse wheel: zoom, drag: move. <b>Animate</b> runs both pickers at the same spee
 		}
 		// Required aisles, then visit numbers: recorded on one side of the
 		// aisle middle, optimal on the other.
+		for _, p := range r.optPts {
+			x, y := px(w.pointXY(p))
+			fmt.Fprintf(&b, `<circle cx="%.1f" cy="%.1f" r="3" fill="#c62828" opacity=".8"><title>%s</title></circle>`, x, y, p.label(w))
+		}
 		for _, code := range r.optOrder {
+			if freeMode {
+				break
+			}
 			a := w.aisles[w.index[code]]
 			x1, y1 := px(a.px, a.py)
 			x2, y2 := px(a.qx, a.qy)
@@ -240,8 +265,32 @@ Mouse wheel: zoom, drag: move. <b>Animate</b> runs both pickers at the same spee
 					cls, x-wdt/2, y-4, wdt, color, cls, x, y+2.5, t, code, t)
 			}
 		}
-		label("act", "#ef6c00", r.rec.visits, 0.3)
-		label("opt", "#2e7d32", r.optOrder, 0.7)
+		// labelPts writes the visit numbers of a walk next to its points
+		// (recorded numbers above, optimal ones below).
+		labelPts := func(cls, color string, pts []pickPoint, dy float64) {
+			nums := map[string][]string{}
+			at := map[string][2]float64{}
+			for k, p := range pts {
+				l := p.label(w)
+				nums[l] = append(nums[l], fmt.Sprint(k+1))
+				x, y := px(w.pointXY(p))
+				at[l] = [2]float64{x, y}
+			}
+			for l, ns := range nums {
+				x, y := at[l][0], at[l][1]+dy
+				t := strings.Join(ns, ",")
+				wdt := 4.2*float64(len(t)) + 3
+				fmt.Fprintf(&b, `<g class="%sG"><rect x="%.1f" y="%.1f" width="%.1f" height="8" rx="2" fill="%s"/><text class="n%s" x="%.1f" y="%.1f" text-anchor="middle">%s</text><title>%s: visit %s</title></g>`,
+					cls, x-wdt/2, y-4, wdt, color, cls, x, y+2.5, t, l, t)
+			}
+		}
+		if freeMode {
+			labelPts("act", "#ef6c00", r.recPts, -7)
+			labelPts("opt", "#2e7d32", r.optPts, 7)
+		} else {
+			label("act", "#ef6c00", r.rec.visits, 0.3)
+			label("opt", "#2e7d32", r.optOrder, 0.7)
+		}
 		dx, dy := px(w.depotXY[r.depot][0], w.depotXY[r.depot][1])
 		fmt.Fprintf(&b, `<rect x="%.1f" y="%.1f" width="10" height="10" fill="#111"><title>cart zone (start / end)</title></rect>`, dx-5, dy-5)
 		b.WriteString(`</g>`)
@@ -254,7 +303,7 @@ Mouse wheel: zoom, drag: move. <b>Animate</b> runs both pickers at the same spee
 	b.WriteString(`</svg><script>
 `)
 	b.WriteString(js.String())
-	fmt.Fprintf(&b, "const S = %.1f;\n", s)
+	fmt.Fprintf(&b, "const S = %.1f;\nconst UNIT = %q;\n", s, unit)
 	b.WriteString(`let cur = 0, raf = null;
 const svg = document.getElementById('g');
 const vb0 = svg.getAttribute('viewBox').split(' ').map(Number);
@@ -272,7 +321,7 @@ function upd(){
   document.querySelectorAll('.optG').forEach(g=>g.classList.toggle('hide', !document.getElementById('cOpt').checked));
   document.querySelectorAll('.actG').forEach(g=>g.classList.toggle('hide', !document.getElementById('cAct').checked));
   const v = views[cur];
-  document.getElementById('info').innerHTML = '<b>' + v.id + '</b> (' + v.zone + ', ' + v.k + ' aisles' +
+  document.getElementById('info').innerHTML = '<b>' + v.id + '</b> (' + v.zone + ', ' + v.k + ' ' + UNIT +
     (v.rev ? ', ' + v.rev + ' revisit(s)' : '') + '): recorded <span style="color:#ef6c00">' + v.act.toFixed(0) +
     ' m</span>, optimal <span style="color:#2e7d32">' + v.opt.toFixed(0) + ' m</span>, saving <b>' +
     (v.act-v.opt).toFixed(0) + ' m (' + (100*(v.act-v.opt)/v.act).toFixed(1) + ' %)</b>';

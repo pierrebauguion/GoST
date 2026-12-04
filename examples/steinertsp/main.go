@@ -39,6 +39,7 @@
 //	go run ./examples/steinertsp           # random instance (80 nodes)
 //	go run ./examples/steinertsp evreux    # real warehouse network and pick lists (evreux.go)
 //	go run ./examples/steinertsp evreux-all  # all the pick lists of a week, whole warehouse (evreux_all.go)
+//	go run ./examples/steinertsp evreux-all free  # same, two-way aisles and turning back allowed (evreux_free.go)
 //
 // Generated files (HTML pages, CSV) go to examples/steinertsp/output when
 // run from the repository root, to the current folder otherwise.
@@ -420,8 +421,14 @@ func main() {
 	// Whole warehouse, all pick lists of a data file (evreux_all.go).
 	if len(os.Args) > 1 && os.Args[1] == "evreux-all" {
 		path := "examples/steinertsp/data/evreux_picklists_2026-11-16_22.txt"
-		if len(os.Args) > 2 {
-			path = os.Args[2]
+		args := os.Args[2:]
+		if len(args) > 0 && args[0] == "free" { // two-way aisles, turning back allowed
+			freeMode = true
+			path = "examples/steinertsp/data/evreux_picks_2026-11-16_22.txt"
+			args = args[1:]
+		}
+		if len(args) > 0 {
+			path = args[0]
 		}
 		evreuxAll(path)
 		return
