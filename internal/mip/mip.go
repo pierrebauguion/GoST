@@ -214,8 +214,8 @@ func solve(p *problem.Problem, opt Options) *Result {
 			return res
 		}
 		q = pre.Reduced
-		opt.logf("Presolve: removed %d rows, %d columns (%d aggregated); tightened %d bounds, %d coefficients\n",
-			pre.RowsRemoved, pre.ColsRemoved, pre.Aggregated, pre.BoundsTightened, pre.CoefsTightened)
+		opt.logf("Presolve: removed %d rows, %d columns (%d aggregated, %d parallel rows, %d duplicate columns); tightened %d bounds, %d coefficients\n",
+			pre.RowsRemoved, pre.ColsRemoved, pre.Aggregated, pre.ParallelRows, pre.DuplicateCols, pre.BoundsTightened, pre.CoefsTightened)
 		opt.logf("Reduced problem: %d rows, %d columns, %d nonzeros\n", q.NumRows, q.NumCols, len(q.Val))
 		if os.Getenv("GOST_SHOWINT") != "" {
 			for j := 0; j < q.NumCols; j++ {

@@ -28,8 +28,14 @@ func (s *solver) cutLoop() {
 	if s.opt.MIRCuts {
 		mir = newCMIR(s)
 	}
+	// Time cap: at most 20 % of the time limit for the whole cut loop, so
+	// that large models still reach the heuristics and the tree.
+	var cutEnd time.Time
+	if s.opt.TimeLimit > 0 {
+		cutEnd = time.Now().Add(s.opt.TimeLimit / 5)
+	}
 	for round := 0; round < s.opt.CutRounds; round++ {
-		if s.timeUp() {
+		if s.timeUp() || (!cutEnd.IsZero() && time.Now().After(cutEnd)) {
 			break
 		}
 		s.lp.Primal(s.x)
@@ -61,6 +67,29 @@ func (s *solver) cutLoop() {
 			break
 		}
 		cuts = s.selectCuts(cuts)
+		// Memory budget: the cuts held in the LP may not have more
+		// nonzeros in total than three times the original matrix (at
+		// least 100 000).
+		// The LP keeps several copies of its rows; without a budget the
+		// 452 cuts of rail507 (up to 31 000 nonzeros each) took 2.4 GB.
+		budget := max(3*len(s.rowCol), 100000)
+		for i := 0; i < s.lp.NumRows(); i++ {
+			if i < len(s.lpRowIsCut) && s.lpRowIsCut[i] {
+				idx, _ := s.lp.RowCoefs(i)
+				budget -= len(idx)
+			}
+		}
+		kept := cuts[:0]
+		for _, c := range cuts { // best cuts first (selectCuts order)
+			if len(c.idx) <= budget {
+				budget -= len(c.idx)
+				kept = append(kept, c)
+			}
+		}
+		cuts = kept
+		if len(cuts) == 0 {
+			break
+		}
 		idx := make([][]int, len(cuts))
 		val := make([][]float64, len(cuts))
 		rl := make([]float64, len(cuts))
@@ -205,6 +234,15 @@ func norm(v []float64) float64 {
 
 // finishCut cleans a dense cut sum pi_j x_j >= rhs and checks violation.
 func (s *solver) finishCut(pi []float64, rhs float64, touched []int) (cut, bool) {
+	// pi is a work vector shared by all the cuts of a round: it must be
+	// cleared on every return. An early return used to leave entries set,
+	// which were then added to the next cut and made it invalid
+	// (rmatr100-p10 declared optimal at 454 instead of 423).
+	defer func() {
+		for _, j := range touched {
+			pi[j] = 0
+		}
+	}()
 	maxAbs := 0.0
 	for _, j := range touched {
 		maxAbs = math.Max(maxAbs, math.Abs(pi[j]))

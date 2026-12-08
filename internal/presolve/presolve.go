@@ -43,6 +43,7 @@ type Result struct {
 	ops      []postOp
 
 	RowsRemoved, ColsRemoved, BoundsTightened, CoefsTightened, Aggregated int
+	ParallelRows, DuplicateCols                                           int
 }
 
 // Postsolve maps a reduced solution back to the original space.
@@ -193,6 +194,18 @@ func (ps *presolver) run() Status {
 		if st := ps.dualFixing(); st != Reduced {
 			return st
 		}
+		if !ps.changed || pass == 0 {
+			// Expensive reductions (hashing of all rows and columns): on
+			// the first pass, then whenever the cheap ones are exhausted.
+			if !off("parallel") {
+				if st := ps.parallelRows(); st != Reduced {
+					return st
+				}
+			}
+			if !off("dupcol") {
+				ps.duplicateBinaries()
+			}
+		}
 		if !ps.changed {
 			break
 		}
@@ -333,6 +346,12 @@ func (ps *presolver) processCol(j int) Status {
 }
 
 func (ps *presolver) processRow(i int) Status {
+	// A row whose sides cross (lo > up) has no solution, whatever its
+	// activity: some reductions below only compare the activity range with
+	// one side at a time and used to remove such a row as redundant.
+	if ps.rl[i] > ps.ru[i]+1e-9*math.Max(1, math.Abs(ps.ru[i])) {
+		return Infeasible
+	}
 	if len(ps.rows[i]) == 2 && ps.rl[i] == ps.ru[i] && !off("aggr") {
 		if st := ps.doubleton(i); st != Reduced {
 			return st

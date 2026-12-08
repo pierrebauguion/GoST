@@ -9,10 +9,13 @@ package miptests
 import (
 	"math"
 	"math/rand"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"gost"
+	"gost/mps"
 )
 
 // randInstance is a small pure-integer model: n variables with bounds
@@ -696,6 +699,229 @@ func TestConcurrentSolves(t *testing.T) {
 	for k := range ins {
 		if got[k] != want[k] || math.Abs(got[k]-ins[k].want) > 1e-6 {
 			t.Errorf("instance %d: concurrent %v, sequential %v, optimum %v", k, got[k], want[k], ins[k].want)
+		}
+	}
+}
+
+// TestCutsValidAgainstOptimum solves MIPLIB 3 instances twice: once to get
+// an optimal solution x*, then again with x* as Params.DebugSolution. With
+// a debug solution the solver checks every cut it separates (covers,
+// c-MIR, GMI) against x* and reports a cut that x* violates to the log
+// ("DEBUG: invalid <kind> cut"). Root cuts are valid for every integer
+// point, so any such report is a bug in a separator. This is the check
+// that found the work-vector bug of finishCut (session 19, MIPLIB 2017
+// benchmark), which no test on optimal values alone had caught.
+func TestCutsValidAgainstOptimum(t *testing.T) {
+	if testing.Short() {
+		t.Skip("short mode")
+	}
+	for _, name := range []string{"p0033", "p0201", "p0282", "p0548", "lseu", "misc03", "mod008", "stein27", "vpm1", "gt2", "dcmulti", "fiber", "qnet1", "egout", "khb05250", "bell5", "blend2", "rgn", "flugpl"} {
+		m, err := mps.ReadFile(filepath.Join(testdata, name+".mps.gz"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := gost.DefaultParams()
+		p.RelGap = 1e-9
+		p.TimeLimit = 30 * time.Second
+		r, _ := m.Solve(p)
+		if r.Status != gost.StatusOptimal {
+			t.Errorf("%s: not solved (%v)", name, r.Status)
+			continue
+		}
+		var log strings.Builder
+		p.DebugSolution = r.Values()
+		p.Log = &log
+		m.Solve(p)
+		for _, line := range strings.Split(log.String(), "\n") {
+			if strings.HasPrefix(line, "DEBUG: invalid") {
+				t.Errorf("%s: %s", name, line)
+			}
+		}
+	}
+}
+
+// TestMIPLIB2017Regressions replays instances of the MIPLIB 2017 benchmark
+// on which GoST once gave a wrong answer, with a short time limit: the
+// answer may be unfinished, but its bound must not exceed the known
+// optimum and its solution must not beat it.
+//   - rmatr100-p10 (optimum 423): a work vector left set by finishCut
+//     after an early return leaked into the next GMI cut; GoST reported
+//     "optimal 454" after 2 s.
+func TestMIPLIB2017Regressions(t *testing.T) {
+	if testing.Short() {
+		t.Skip("short mode")
+	}
+	for name, opt := range map[string]float64{"rmatr100-p10": 423} {
+		m, err := mps.ReadFile(filepath.Join(testdata, name+".mps.gz"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := gost.DefaultParams()
+		p.TimeLimit = 8 * time.Second
+		r, _ := m.Solve(p)
+		tol := 1e-6 * math.Max(1, math.Abs(opt))
+		if r.Bound > opt+tol || (r.HasSolution() && r.Objective < opt-tol) {
+			t.Errorf("%s: %v objective %v bound %v, optimum %v", name, r.Status, r.Objective, r.Bound, opt)
+		}
+	}
+}
+
+// TestPresolveParallelRowsAndDuplicates exercises two presolve reductions
+// (session 22) on enumerable models, solved with presolve on and off:
+//   - parallel rows: every instance gets copies of some of its rows
+//     multiplied by a random factor of either sign (1/3, -2, 7…) with
+//     their own, possibly tighter, sides; the copies must be merged into
+//     the original row without changing the optimum, and contradictory
+//     copies must give "infeasible" (this found a presolve bug: a row
+//     whose sides cross, lo > up, could be dropped as redundant);
+//   - duplicate binary columns: set packing / partitioning models in which
+//     several columns repeat with different costs; presolve fixes the
+//     costlier duplicates to 0 only when a row forbids two of them at 1,
+//     and the optimum must not change (including when duplicates may both
+//     be 1, in a knapsack row with room for two).
+func TestPresolveParallelRowsAndDuplicates(t *testing.T) {
+	rng := rand.New(rand.NewSource(1001))
+	factors := []float64{1.0 / 3, -2, 7, -0.5, 1}
+	for trial := 0; trial < 300; trial++ {
+		in := newRandInstance(rng)
+		k := len(in.rows)
+		for c := 0; c < k; c++ {
+			if rng.Intn(2) == 0 {
+				continue
+			}
+			f := factors[rng.Intn(len(factors))]
+			row := make([]float64, in.n)
+			for j, a := range in.rows[c] {
+				row[j] = a * f
+			}
+			// sides of the copy: the original ones, sometimes tightened by
+			// one unit on a finite side (in the original scale)
+			l, u := in.rl[c], in.ru[c]
+			if rng.Intn(3) == 0 && !math.IsInf(u, 1) {
+				u--
+			}
+			if rng.Intn(3) == 0 && !math.IsInf(l, -1) {
+				l++
+			}
+			l, u = l*f, u*f
+			if f < 0 {
+				l, u = u, l
+			}
+			in.rows, in.rl, in.ru = append(in.rows, row), append(in.rl, l), append(in.ru, u)
+		}
+		in.want, in.feas = bruteForce(in.n, in.lo, in.up, in.obj, in.rows, in.rl, in.ru)
+		for _, pre := range []bool{true, false} {
+			m, vars := in.build(gost.Minimize, 1, nil, nil)
+
+			p := gost.DefaultParams()
+			p.RelGap = 1e-12
+			p.Presolve = pre
+			r, _ := m.Solve(p)
+			in.checkResult(t, map[bool]string{true: "parallel rows, presolve", false: "parallel rows, no presolve"}[pre], trial, r, in.want, vars)
+		}
+	}
+	for trial := 0; trial < 200; trial++ {
+		base := 4 + rng.Intn(5) // distinct columns, each repeated 1 to 3 times
+		var cols [][]float64
+		var cost []float64
+		m := 2 + rng.Intn(4)
+		for b := 0; b < base; b++ {
+			col := make([]float64, m)
+			for i := range col {
+				if rng.Float64() < 0.5 {
+					col[i] = 1
+				}
+			}
+			for r := 0; r < 1+rng.Intn(3); r++ {
+				cols = append(cols, col)
+				cost = append(cost, float64(rng.Intn(20)-12))
+			}
+		}
+		n := len(cols)
+		if n > 14 {
+			n = 14
+			cols, cost = cols[:n], cost[:n]
+		}
+		rows := make([][]float64, m)
+		rl, ru := make([]float64, m), make([]float64, m)
+		for i := 0; i < m; i++ {
+			rows[i] = make([]float64, n)
+			for j := 0; j < n; j++ {
+				rows[i][j] = cols[j][i]
+			}
+			switch rng.Intn(3) {
+			case 0: // packing
+				rl[i], ru[i] = math.Inf(-1), 1
+			case 1: // partitioning
+				rl[i], ru[i] = 1, 1
+			default: // room for two: duplicates may both be 1
+				rl[i], ru[i] = math.Inf(-1), 2
+			}
+		}
+		lo, up := make([]int, n), make([]int, n)
+		for j := range up {
+			up[j] = 1
+		}
+		want, feas := bruteForce(n, lo, up, cost, rows, rl, ru)
+		for _, pre := range []bool{true, false} {
+			mod := gost.NewModel("dup")
+			vars := make([]gost.Var, n)
+			for j := range vars {
+				vars[j] = mod.AddVar(0, 1, cost[j], gost.Binary, "")
+			}
+			for i := 0; i < m; i++ {
+				e := gost.NewExpr()
+				for j := 0; j < n; j++ {
+					if rows[i][j] != 0 {
+						e.Add(rows[i][j], vars[j])
+					}
+				}
+				mod.AddRange(e, rl[i], ru[i], "")
+			}
+			p := gost.DefaultParams()
+			p.RelGap = 1e-12
+			p.Presolve = pre
+			r, _ := mod.Solve(p)
+			if !feas {
+				if r.Status != gost.StatusInfeasible {
+					t.Fatalf("duplicates trial %d (presolve %v): got %v, want infeasible", trial, pre, r.Status)
+				}
+				continue
+			}
+			if r.Status != gost.StatusOptimal || math.Abs(r.Objective-want) > 1e-6 {
+				t.Fatalf("duplicates trial %d (presolve %v): got %v %v, want %v", trial, pre, r.Status, r.Objective, want)
+			}
+		}
+	}
+}
+
+// TestTinyTimeLimits solves feasible instances with time limits of 1 µs
+// to 1 ms, so that the limit falls at every possible point (presolve, root
+// LP, feasibility pump, cuts, a node LP). Whatever is left unfinished, the
+// answer must stay true: never "infeasible", "optimal" only at the
+// optimum, the bound never above it. The outcome depends on timing: run
+// under -race (slower), a similar loop caught a node whose LP stopped on
+// the time limit being dropped as if pruned, which ended the search as
+// "infeasible"; this test keeps watching for such paths.
+func TestTinyTimeLimits(t *testing.T) {
+	rng := rand.New(rand.NewSource(606))
+	for trial := 0; trial < 300; trial++ {
+		in := newRandInstance(rng)
+		if !in.feas {
+			continue
+		}
+		for _, d := range []time.Duration{time.Microsecond, 10 * time.Microsecond, 100 * time.Microsecond, time.Millisecond} {
+			m, _ := in.build(gost.Minimize, 1, nil, nil)
+			p := gost.DefaultParams()
+			p.RelGap = 1e-12
+			p.TimeLimit = d
+			r, _ := m.Solve(p)
+			tol := 1e-6 * math.Max(1, math.Abs(in.want))
+			if r.Status == gost.StatusInfeasible ||
+				(r.Status == gost.StatusOptimal && math.Abs(r.Objective-in.want) > tol) ||
+				r.Bound > in.want+tol {
+				t.Fatalf("trial %d, limit %v: %v objective %v bound %v, optimum %v", trial, d, r.Status, r.Objective, r.Bound, in.want)
+			}
 		}
 	}
 }

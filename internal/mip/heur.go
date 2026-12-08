@@ -3,6 +3,7 @@ package mip
 import (
 	"math"
 	"os"
+	"time"
 
 	"gost/internal/simplex"
 )
@@ -40,6 +41,13 @@ func (s *solver) dive(depth int, rounds int) {
 	dup := make([]float64, s.n)
 	baseX := append([]float64(nil), s.x...)
 	iterBudget := 2*s.lp.TotalIter/(s.nodes+1) + 2000
+	// Time cap: a dive fixes one variable per LP solve, and on models with
+	// tens of thousands of binaries (n2seq36q: 22 480) its rounds took all
+	// the time left at the root. At most 5 % of the time limit per call.
+	var diveEnd time.Time
+	if s.opt.TimeLimit > 0 {
+		diveEnd = time.Now().Add(s.opt.TimeLimit / 20)
+	}
 	for round := 0; round < rounds; round++ {
 		copy(dlo, s.lo)
 		copy(dup, s.up)
@@ -49,7 +57,7 @@ func (s *solver) dive(depth int, rounds int) {
 		}
 		used := 0
 		for step := 0; step < 4*len(s.intVars)+10; step++ {
-			if s.timeUp() || used > iterBudget {
+			if s.timeUp() || used > iterBudget || (!diveEnd.IsZero() && time.Now().After(diveEnd)) {
 				break
 			}
 			// pick variable

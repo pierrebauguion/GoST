@@ -19,8 +19,8 @@ type node struct {
 	bound    float64 // lower bound (LP objective of parent or own)
 	estimate float64
 	depth    int
-	changes  []bndChg
-	basis    *simplex.Basis
+	changes  *chgList     // bound changes from the root, shared with the ancestors
+	basis    *packedBasis // starting basis (shared by the two children of a node)
 	// Branching info for pseudocost update.
 	brVar   int
 	brUp    bool
@@ -67,7 +67,9 @@ type solver struct {
 	pcCntDown, pcCntUp []int
 	pcAvgSum           [2]float64
 	pcAvgCnt           [2]int
-	lastBasis          *simplex.Basis
+	lastBasis          *packedBasis
+	basisBuf           []int8    // reused by packedBasis.unpack
+	lpTimedOut         bool      // the last node LP stopped on the time limit
 	dynPending         string    // "rows"/"cols" added since the last LP solve
 	startX             []float64 // MIP start (solver space), installed in run
 	startRejected      bool      // the start was refused when installed
@@ -211,10 +213,15 @@ func (s *solver) run() {
 	}
 
 	p := s.p
-	s.lp = simplex.New(n, s.m, p.Obj, s.lo0, s.up0, p.ColStart, p.RowIdx, p.Val, p.RowLo, p.RowUp)
+	// The LP takes the propagated bounds of the integer variables only.
+	// Bounds of continuous variables derived by propagation are implied by
+	// the rows (the LP feasible set is the same without them), but they
+	// make the simplex slower: on satellites2-60-fs the root LP took 21 s
+	// and 21 000 iterations with them, 8 s and 12 600 without.
+	lpLo, lpUp := s.lpBounds(s.lo0, s.up0)
+	s.lp = simplex.New(n, s.m, p.Obj, lpLo, lpUp, p.ColStart, p.RowIdx, p.Val, p.RowLo, p.RowUp)
 	s.lp.Debug = os.Getenv("GOST_LPDEBUG") != ""
-	s.lpLo = append([]float64(nil), s.lo0...)
-	s.lpUp = append([]float64(nil), s.up0...)
+	s.lpLo, s.lpUp = lpLo, lpUp
 	if s.opt.TimeLimit > 0 {
 		s.lp.Deadline = s.t0.Add(s.opt.TimeLimit)
 	}
@@ -297,6 +304,9 @@ func (s *solver) run() {
 
 	if s.opt.Heuristics {
 		s.simpleRounding()
+		if !s.hasIncumbent {
+			s.feasibilityPump()
+		}
 	}
 
 	// Cutting plane loop.
@@ -506,8 +516,23 @@ func (s *solver) newIncumbent(x []float64, obj float64, src string) bool {
 // ---------------------------------------------------------------------------
 // LP bound management.
 
+// lpBounds returns the bounds given to the LP: lo/up for the integer
+// variables, the problem's own bounds for the continuous ones (see run).
+func (s *solver) lpBounds(lo, up []float64) ([]float64, []float64) {
+	l, u := append([]float64(nil), lo...), append([]float64(nil), up...)
+	for j := 0; j < s.n; j++ {
+		if !s.isInt[j] {
+			l[j], u[j] = s.p.Lo[j], s.p.Up[j]
+		}
+	}
+	return l, u
+}
+
 func (s *solver) syncLPBounds(lo, up []float64) {
 	for j := 0; j < s.n; j++ {
+		if !s.isInt[j] {
+			continue // continuous: original bounds, set once (lpBounds)
+		}
 		if lo[j] != s.lpLo[j] || up[j] != s.lpUp[j] {
 			s.lp.SetColBounds(j, lo[j], up[j])
 			s.lpLo[j], s.lpUp[j] = lo[j], up[j]
@@ -576,8 +601,7 @@ func (s *solver) reducedCostFixing(global bool) int {
 
 func (s *solver) branchAndBound() {
 	root := &node{bound: s.rootBound, brVar: -1}
-	b := s.lp.GetBasis()
-	root.basis = &b
+	root.basis = packBasis(s.lp.GetBasis())
 	heap.Init(&s.open)
 	heap.Push(&s.open, root)
 	s.lastLog = time.Now()
@@ -617,6 +641,16 @@ func (s *solver) branchAndBound() {
 			return
 		}
 		down, up := s.processNode(cur)
+		if s.lpTimedOut {
+			// The node's LP hit the time limit: the node is not solved,
+			// so it stays open (dropping it used to end the search as
+			// "infeasible" or "optimal" with a wrong bound).
+			s.lpTimedOut = false
+			heap.Push(&s.open, cur)
+			s.status = StatusTimeLimit
+			s.updateGlobalBound(nil)
+			return
+		}
 		cur = nil
 		// Plunge: continue with a child if promising.
 		var next *node
@@ -723,8 +757,13 @@ func (s *solver) processNode(nd *node) (*node, *node) {
 	// Set up local bounds.
 	copy(s.lo, s.lo0)
 	copy(s.up, s.up0)
-	changed := make([]int, 0, len(nd.changes))
-	for _, c := range nd.changes {
+	nch := 0
+	if nd.changes != nil {
+		nch = nd.changes.n
+	}
+	changed := make([]int, 0, nch)
+	for l := nd.changes; l != nil; l = l.prev {
+		c := l.c
 		if c.lo > s.lo[c.j] {
 			s.lo[c.j] = c.lo
 		}
@@ -747,7 +786,9 @@ func (s *solver) processNode(nd *node) (*node, *node) {
 		s.debugf("node %d: propagation cut off debug solution", s.nodes)
 	}
 	if nd.basis != nil && nd.basis != s.lastBasis {
-		s.lp.SetBasis(*nd.basis)
+		b := nd.basis.unpack(s.basisBuf)
+		s.basisBuf = b.Status
+		s.lp.SetBasis(b)
 	}
 	s.lastBasis = nil
 	s.curDepth = nd.depth
@@ -766,6 +807,7 @@ func (s *solver) processNode(nd *node) (*node, *node) {
 			}
 			return nil, nil
 		case simplex.TimeLimit:
+			s.lpTimedOut = true
 			return nil, nil
 		default:
 			// Numerical trouble: retry from scratch once.
@@ -848,37 +890,78 @@ func (s *solver) processNode(nd *node) (*node, *node) {
 		}
 		v := s.x[j]
 		f := v - math.Floor(v)
-		b := s.lp.GetBasis()
+		b := packBasis(s.lp.GetBasis())
 		down := &node{
-			bound: obj, depth: nd.depth + 1, basis: &b,
+			bound: obj, depth: nd.depth + 1, basis: b,
 			changes: appendChg(nd.changes, bndChg{j, math.Inf(-1), math.Floor(v)}),
 			brVar:   j, brUp: false, brFrac: f, parentO: obj,
 		}
 		up := &node{
-			bound: obj, depth: nd.depth + 1, basis: &b,
+			bound: obj, depth: nd.depth + 1, basis: b,
 			changes: appendChg(nd.changes, bndChg{j, math.Ceil(v), math.Inf(1)}),
 			brVar:   j, brUp: true, brFrac: f, parentO: obj,
 		}
 		// Carry local bound changes from strong branching / propagation that
 		// are not implied by the global bounds? They are re-derived by
 		// propagation; strong-branching tightenings are stored explicitly.
-		if len(s.sbChanges) > 0 {
-			down.changes = append(down.changes, s.sbChanges...)
-			up.changes = append(append([]bndChg(nil), up.changes...), s.sbChanges...)
-			s.sbChanges = s.sbChanges[:0]
+		for _, c := range s.sbChanges {
+			down.changes = appendChg(down.changes, c)
+			up.changes = appendChg(up.changes, c)
 		}
-		s.lastBasis = &b
+		s.sbChanges = s.sbChanges[:0]
+		s.lastBasis = b
 		down.estimate = obj + s.pseudocost(j, false)*f
 		up.estimate = obj + s.pseudocost(j, true)*(1-f)
 		return down, up
 	}
 }
 
-func appendChg(base []bndChg, c bndChg) []bndChg {
-	out := make([]bndChg, len(base)+1)
-	copy(out, base)
-	out[len(base)] = c
-	return out
+// chgList is a bound change in a persistent singly linked list: a child
+// node adds its branching change in front of its parent's list and shares
+// the rest, so a node costs O(1) memory instead of O(depth) (copies of the
+// whole path took about 2 KB per node on markshare2). The changes are
+// tightenings (lower bounds raised, upper bounds lowered), so the order in
+// which they are applied does not matter.
+type chgList struct {
+	c    bndChg
+	prev *chgList
+	n    int // length of the list
+}
+
+func appendChg(base *chgList, c bndChg) *chgList {
+	n := 1
+	if base != nil {
+		n = base.n + 1
+	}
+	return &chgList{c: c, prev: base, n: n}
+}
+
+// packedBasis stores a basis with 2 bits per variable (the four simplex
+// statuses), 4 times smaller than simplex.Basis: open nodes keep one.
+type packedBasis struct {
+	bits []byte
+	N, M int
+}
+
+func packBasis(b simplex.Basis) *packedBasis {
+	pb := &packedBasis{bits: make([]byte, (len(b.Status)+3)/4), N: b.N, M: b.M}
+	for j, st := range b.Status {
+		pb.bits[j>>2] |= byte(st&3) << (2 * uint(j&3))
+	}
+	return pb
+}
+
+// unpack writes the statuses into buf (reused) and returns the basis.
+func (pb *packedBasis) unpack(buf []int8) simplex.Basis {
+	n := pb.N + pb.M
+	if cap(buf) < n {
+		buf = make([]int8, n)
+	}
+	buf = buf[:n]
+	for j := range buf {
+		buf[j] = int8(pb.bits[j>>2]>>(2*uint(j&3))) & 3
+	}
+	return simplex.Basis{Status: buf, N: pb.N, M: pb.M}
 }
 
 func (s *solver) fractionals() []int {

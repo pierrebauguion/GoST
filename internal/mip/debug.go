@@ -3,6 +3,7 @@ package mip
 import (
 	"fmt"
 	"gost/internal/problem"
+	"io"
 	"math"
 	"os"
 )
@@ -17,7 +18,7 @@ func (s *solver) debugCheckCut(c cut, kind string) {
 		act += c.val[k] * s.debugSol[j]
 	}
 	if act < c.rhs-1e-6*math.Max(1, math.Abs(c.rhs)) {
-		fmt.Fprintf(os.Stderr, "DEBUG: invalid %s cut: act %.9g < rhs %.9g (nnz %d)\n", kind, act, c.rhs, len(c.idx))
+		fmt.Fprintf(s.debugOut(), "DEBUG: invalid %s cut: act %.9g < rhs %.9g (nnz %d)\n", kind, act, c.rhs, len(c.idx))
 	}
 }
 
@@ -34,9 +35,18 @@ func (s *solver) debugInBounds(lo, up []float64) bool {
 	return true
 }
 
+// debugOut is where the debug-solution checks report: the solver log when
+// there is one (so that a caller or a test can read them), else stderr.
+func (s *solver) debugOut() io.Writer {
+	if s.opt.Log != nil {
+		return s.opt.Log
+	}
+	return os.Stderr
+}
+
 func (s *solver) debugf(format string, a ...any) {
 	if s.debugSol != nil {
-		fmt.Fprintf(os.Stderr, "DEBUG: "+format+"\n", a...)
+		fmt.Fprintf(s.debugOut(), "DEBUG: "+format+"\n", a...)
 	}
 }
 
@@ -53,13 +63,13 @@ func (s *solver) debugCheckLPRows() {
 		}
 		l, u := s.lp.VarBounds(s.n + i)
 		if a < l-1e-6*math.Max(1, math.Abs(l)) || a > u+1e-6*math.Max(1, math.Abs(u)) {
-			fmt.Fprintf(os.Stderr, "DEBUG: LP row %d (orig m=%d) violated: %g not in [%g,%g]\n", i, s.m, a, l, u)
+			fmt.Fprintf(s.debugOut(), "DEBUG: LP row %d (orig m=%d) violated: %g not in [%g,%g]\n", i, s.m, a, l, u)
 		}
 	}
 	for j := 0; j < s.n; j++ {
 		l, u := s.lp.VarBounds(j)
 		if s.debugSol[j] < l-1e-6 || s.debugSol[j] > u+1e-6 {
-			fmt.Fprintf(os.Stderr, "DEBUG: LP col %d bound violated: %g not in [%g,%g]\n", j, s.debugSol[j], l, u)
+			fmt.Fprintf(s.debugOut(), "DEBUG: LP col %d bound violated: %g not in [%g,%g]\n", j, s.debugSol[j], l, u)
 		}
 	}
 }
