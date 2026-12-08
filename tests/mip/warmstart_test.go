@@ -15,7 +15,7 @@ import (
 // solving the final LP from scratch.
 func TestWarmStartDynamic(t *testing.T) {
 	report := func(name string, cold int) {
-		d := mip.DynStats
+		d := &mip.DynStats
 		for _, k := range []string{"rows", "cols"} {
 			if d.Resolves[k] == 0 {
 				continue

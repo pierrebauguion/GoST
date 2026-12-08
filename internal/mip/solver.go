@@ -196,8 +196,11 @@ func (s *solver) run() {
 	}
 	copy(s.lo, s.lo0)
 	copy(s.up, s.up0)
-	// Root propagation.
-	if !s.propagate(s.lo, s.up, nil) {
+	// Root propagation. Not for pure LPs: a bound tightened from a row
+	// (e.g. a singleton row) would make the variable nonbasic at that
+	// bound, and the row's dual would be reported on the variable's
+	// reduced cost instead (wrong duals and reduced costs).
+	if len(s.intVars) > 0 && !s.propagate(s.lo, s.up, nil) {
 		s.status = StatusInfeasible
 		return
 	}
@@ -398,9 +401,17 @@ func (s *solver) restart() bool {
 	}
 	switch r.Status {
 	case StatusOptimal, StatusInfeasible:
-		// infeasible means nothing better than the cutoff exists
+		// Every solution is either no better than the cutoff (outside the
+		// restarted search) or within it (bound r.Bound; +inf when it is
+		// infeasible). The cutoff includes the gap tolerance, so the bound
+		// is the cutoff, not the incumbent: with RelGap = 1e-2 a solution
+		// up to 1 % better may exist.
 		s.status = StatusOptimal
-		s.globalBound = s.incObj
+		b := o.Cutoff - s.p.Offset
+		if r.Status == StatusOptimal && !math.IsNaN(r.Bound) {
+			b = math.Min(b, r.Bound-s.p.Offset)
+		}
+		s.globalBound = math.Min(s.incObj, b)
 	case StatusTimeLimit, StatusNodeLimit:
 		s.status = r.Status
 		if !math.IsInf(r.Bound, 0) {
@@ -587,6 +598,10 @@ func (s *solver) branchAndBound() {
 		}
 		s.updateGlobalBound(cur)
 		if s.gapClosed() {
+			// Keep cur among the open nodes: its bound is part of the
+			// final global bound (stopping on the gap tolerance proves
+			// nothing about cur's subtree).
+			heap.Push(&s.open, cur)
 			break
 		}
 		if s.timeUp() {

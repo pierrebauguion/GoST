@@ -82,6 +82,13 @@ Outil en ligne de commande (pour les tests et benchmarks) :
 go run ./cmd/gost -time 60s tests/testdata/p0201.mps.gz
 ```
 
+## Affichage du modèle et de la solution
+
+- `Model.String()` / `Model.WriteLP(w)` / `Model.WriteLPFile(chemin)` : le modèle au format LP (format texte algébrique de CPLEX, lu par Gurobi, HiGHS, SCIP…). Noms rendus valides et uniques ; bornes par défaut (0 ≤ x < ∞, binaires 0–1) omises ; une contrainte d'intervalle lo ≤ expr ≤ up devient deux lignes `nom_lo` et `nom_up` (aucune syntaxe d'intervalle n'est lue par tous les solveurs).
+- `Model.Summary()` : tailles (variables par type, contraintes par sens, non-zéros) et plages des coefficients (matrice, objectif, bornes, seconds membres), pour juger de la mise à l'échelle.
+- `Model.Report(r)` / `Model.WriteReport(w, r, ReportOptions{AllVars, MaxLines})` : statut et objectif, puis tableaux alignés des variables (valeur, bornes, coût ; coût réduit pour un LP pur) et des contraintes (activité, côtés, écart, `*` si saturée ; dual pour un LP pur).
+- En ligne de commande : `-writelp fichier.lp` et `-report`. Exemple d'utilisation : `go run ./examples/knapsack2d`.
+
 ## Stabilité numérique
 
 Garanties et mécanismes (v0.8) :
@@ -110,7 +117,7 @@ Banc de stabilité (`tests/lp/stability_test.go`) : 91 LP Netlib + 35 relaxation
 
 | Package | Rôle |
 |---|---|
-| `gost` (racine) | API de modélisation (`Model`, `Var`, `Expr`, `Params`, `Result`) : `model.go`, `solve.go`, `callbacks.go`, `start.go`, `lprelax.go`, `convert.go`, `hooks.go` |
+| `gost` (racine) | API de modélisation (`Model`, `Var`, `Expr`, `Params`, `Result`) : `model.go` (modèle, conversion vers la forme interne), `solve.go` (paramètres, résolution MIP, relaxation LP), `callbacks.go`, `start.go`, `display.go` |
 | `cmd/gost` | Ligne de commande (fichiers MPS) |
 | `mps` | Lecture/écriture MPS (fixe/libre, INTORG, RANGES, BOUNDS UP/LO/FX/FR/MI/PL/BV/LI/UI, OBJSENSE, constante d'objectif) |
 | `internal/lu` | Factorisation LU creuse de la base : Markowitz à droite (sous-matrice active par colonnes avec valeurs, recherche limitée Suhl–Suhl sur colonnes et lignes, pivot à seuil, noyau dense Markowitz au-delà de 15 % de densité, tampons réutilisés) ; Gilbert–Peierls conservé en secours (`GOST_MARKOWITZ=0`). Mises à jour **Forrest–Tomlin** (etas produit en secours, `GOST_FT=0`), FTRAN/BTRAN exploitant la creusité et renvoyant les non-zéros, refactorisation adaptative selon le remplissage, réparation des bases singulières |

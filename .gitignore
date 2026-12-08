@@ -1,0 +1,5 @@
+gost.test
+/tsp
+examples/steinertsp/output/
+.DS_Store
+miplib2017/benchmark.zip

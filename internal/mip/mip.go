@@ -109,6 +109,61 @@ func (o *Options) logf(format string, a ...any) {
 // Solve solves the problem.
 func Solve(p *problem.Problem, opt Options) *Result {
 	t0 := time.Now()
+	// Integer variables with fractional bounds: round the bounds (x ∈
+	// [0.5, 2.7] integer is x ∈ [1, 2]). Left as they were, branching
+	// could cycle on a bound that no integer value reaches.
+	for j := 0; j < p.NumCols; j++ {
+		if !p.Integer[j] {
+			continue
+		}
+		lo, up := math.Ceil(p.Lo[j]-1e-9), math.Floor(p.Up[j]+1e-9)
+		if lo != p.Lo[j] || up != p.Up[j] {
+			q := p.Clone()
+			for k := j; k < q.NumCols; k++ {
+				if q.Integer[k] {
+					q.Lo[k], q.Up[k] = math.Ceil(q.Lo[k]-1e-9), math.Floor(q.Up[k]+1e-9)
+				}
+			}
+			p = q
+			break
+		}
+	}
+	res := solve(p, opt)
+	// An unbounded LP relaxation does not make the MIP unbounded: it may
+	// have no integer point at all. For rational data the MIP is unbounded
+	// if and only if it is feasible (Meyer 1974), so decide feasibility
+	// with a zero objective.
+	if res.Status == StatusUnbounded && countTrue(p.Integer) > 0 && !opt.Hooks.any() {
+		q := p.Clone()
+		for j := range q.Obj {
+			q.Obj[j] = 0
+		}
+		o := opt
+		o.Start, o.DebugSolution, o.Cutoff = nil, nil, math.Inf(1)
+		if o.TimeLimit > 0 {
+			o.TimeLimit -= res.Time
+		}
+		opt.logf("Relaxation unbounded: checking integer feasibility\n")
+		f := solve(q, o)
+		switch f.Status {
+		case StatusInfeasible:
+			res.Status = StatusInfeasible
+			opt.logf("No integer solution: problem is infeasible\n")
+		case StatusOptimal:
+			opt.logf("Integer solution found: problem is unbounded\n")
+		default:
+			res.Status = StatusUnknown // feasibility not settled in time
+		}
+		res.Nodes += f.Nodes
+		res.LPIters += f.LPIters
+		res.Time = time.Since(t0)
+	}
+	return res
+}
+
+// solve is Solve without the bound rounding and the unboundedness check.
+func solve(p *problem.Problem, opt Options) *Result {
+	t0 := time.Now()
 	res := &Result{Objective: math.Inf(1), Bound: math.Inf(-1)}
 	opt.logf("GoST MIP solver: %d rows, %d columns, %d nonzeros, %d integer\n",
 		p.NumRows, p.NumCols, len(p.Val), countTrue(p.Integer))
@@ -145,9 +200,7 @@ func Solve(p *problem.Problem, opt Options) *Result {
 		}
 	}
 	if opt.Presolve {
-		presolve.DebugSolution = opt.DebugSolution
-		pre = presolve.Presolve(p)
-		presolve.DebugSolution = nil
+		pre = presolve.Presolve(p, opt.DebugSolution)
 		switch pre.Status {
 		case presolve.Infeasible:
 			opt.logf("Presolve: problem is infeasible\n")

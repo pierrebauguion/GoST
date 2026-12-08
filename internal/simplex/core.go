@@ -341,16 +341,24 @@ func (lp *LP) computeDSEWeights() {
 	lp.wValid = true
 }
 
-// refactor refactorizes and recomputes primal and dual values.
-var FillStats struct{ Refactors, L, U, Eta, M int }
+// FillStats accumulates fill-in statistics over all refactorizations
+// (benchmark aid, tests/bench). Off by default: a shared counter written
+// by every LP would be a data race between concurrent solves.
+var (
+	FillStats   struct{ Refactors, L, U, Eta, M int }
+	RecordFills bool
+)
 
+// refactor refactorizes and recomputes primal and dual values.
 func (lp *LP) refactor() bool {
-	l, u, e := lp.fac.FillIn()
-	FillStats.Refactors++
-	FillStats.L += l
-	FillStats.U += u
-	FillStats.Eta += e
-	FillStats.M += lp.m
+	if RecordFills {
+		l, u, e := lp.fac.FillIn()
+		FillStats.Refactors++
+		FillStats.L += l
+		FillStats.U += u
+		FillStats.Eta += e
+		FillStats.M += lp.m
+	}
 	if !lp.factorize() {
 		return false
 	}

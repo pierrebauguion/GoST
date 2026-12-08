@@ -256,3 +256,32 @@ func TestDeterminism(t *testing.T) {
 		}
 	}
 }
+
+// When the search stops on the relative gap tolerance, Result.Bound must
+// still be a valid bound (it used to be set to the incumbent when the
+// node being processed or the restarted search was dropped).
+func TestGapToleranceBound(t *testing.T) {
+	if testing.Short() {
+		t.Skip("short mode")
+	}
+	for _, name := range []string{"p0033", "p0201", "p0282", "p0548", "lseu", "misc03", "mod008", "stein27", "vpm1", "gt2", "dcmulti", "fiber", "qnet1"} {
+		want := mipOpt[name]
+		for _, g := range []float64{1e-2, 5e-2} {
+			m, err := mps.ReadFile(filepath.Join(testdata, name+".mps.gz"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := gost.DefaultParams()
+			p.RelGap = g
+			p.TimeLimit = 20 * time.Second
+			r, _ := m.Solve(p)
+			tol := 1e-6 * math.Max(1, math.Abs(want))
+			if r.Bound > want+tol { // minimization: the bound must not exceed the optimum
+				t.Errorf("%s gap %g: bound %.10g above the optimum %.10g (objective %.10g, %d nodes)", name, g, r.Bound, want, r.Objective, r.Nodes)
+			}
+			if r.Status == gost.StatusOptimal && r.Objective-r.Bound > g*math.Abs(r.Objective)+1e-6 {
+				t.Errorf("%s gap %g: stopped with gap %.3g (objective %.10g, bound %.10g)", name, g, (r.Objective-r.Bound)/math.Abs(r.Objective), r.Objective, r.Bound)
+			}
+		}
+	}
+}

@@ -2,6 +2,7 @@ package mip
 
 import (
 	"math"
+	"sync"
 
 	"gost/internal/problem"
 	"gost/internal/simplex"
@@ -256,20 +257,29 @@ func (s *solver) dynSolve() simplex.Status {
 
 // DynStats accumulates, for the LP re-solves that follow added rows or
 // columns, the number of re-solves and of simplex iterations by phase.
-// Debug/test helper (not thread-safe).
+// Debug/test helper; a mutex keeps concurrent solves safe.
 var DynStats dynStats
 
 type dynStats struct {
+	mu                                              sync.Mutex
 	Resolves, Iters, MaxIters, Phase1, Primal, Dual map[string]int
 }
 
 func (d *dynStats) Reset() {
-	*d = dynStats{map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.reset()
+}
+
+func (d *dynStats) reset() {
+	d.Resolves, d.Iters, d.MaxIters, d.Phase1, d.Primal, d.Dual = map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
 }
 
 func (d *dynStats) record(kind string, it, p1, pr, du int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	if d.Resolves == nil {
-		d.Reset()
+		d.reset()
 	}
 	d.Resolves[kind]++
 	d.Iters[kind] += it

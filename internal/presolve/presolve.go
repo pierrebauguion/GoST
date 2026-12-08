@@ -76,9 +76,6 @@ type presolver struct {
 	infeasible bool
 }
 
-// DebugSolution, if set, is checked after every reduction (development aid).
-var DebugSolution []float64
-
 func (ps *presolver) check(what string, i int) {
 	if ps.debug == nil || ps.broken {
 		return
@@ -115,7 +112,7 @@ const infBound = 1e30
 func isInf(v float64) bool { return math.Abs(v) >= infBound }
 
 // Presolve reduces p. The input is not modified.
-func Presolve(p *problem.Problem) *Result {
+func Presolve(p *problem.Problem, debug []float64) *Result {
 	n, m := p.NumCols, p.NumRows
 	ps := &presolver{
 		p:        p,
@@ -153,7 +150,7 @@ func Presolve(p *problem.Problem) *Result {
 	for i := 0; i < m; i++ {
 		ps.rowAlive[i] = true
 	}
-	ps.debug = DebugSolution
+	ps.debug = debug // known solution checked after every reduction (development aid), or nil
 	st := ps.run()
 	ps.res.Status = st
 	if st == Reduced {

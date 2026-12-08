@@ -28,6 +28,7 @@ func TestLPBench(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		simplex.RecordFills = true // benchmark only: not safe with concurrent solves
 		simplex.FillStats = struct{ Refactors, L, U, Eta, M int }{}
 		r := m.SolveRelaxation(60 * time.Second)
 		if os.Getenv("GOST_REPEAT") != "" {
