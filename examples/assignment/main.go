@@ -189,6 +189,10 @@ func main() {
 			return 0, 0
 		}
 	}
+	fmt.Print("\n", m.Summary())
+	if n <= 60 {
+		fmt.Print("\n", m.String(), "\n")
+	}
 	m.SetObjective(obj, gost.Maximize)
 	m.AddConstr(capF, gost.LessEq, float64(Fmax), "throughput")
 	m.AddConstr(capV, gost.LessEq, Vmax, "volume")

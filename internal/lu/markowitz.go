@@ -56,6 +56,8 @@ type mkWork struct {
 	rowActive []bool
 	colActive []bool
 	colCount  []int
+	rowCnt    []int // live entries of each row of rIdx
+	cStamp    []int // per-column stamps (deduplication)
 	mark      []int
 	rmark     []int
 	rb, cb    buckets
@@ -202,9 +204,23 @@ func (f *Factor) factorizeMarkowitz(m int, cols ColumnFunc) *Singularity {
 	w.rb.reset(m, m)
 	w.cb.reset(m, m)
 	rb, cb := &w.rb, &w.cb
+	// rowCnt[i]: number of live entries of row i. rCol[i] may also hold
+	// stale entries (eliminated columns, dropped entries, duplicates):
+	// removing a column from a dense row by search would cost O(row
+	// length) per removal, i.e. O(m²) for a row present in every column
+	// (e.g. a capacity row); stale entries are skipped when the row is
+	// scanned and the row is compacted when they outnumber the live ones.
+	w.rowCnt = resizeInts(w.rowCnt, m)
+	w.cStamp = resizeInts(w.cStamp, m)
+	rowCnt, cStamp := w.rowCnt, w.cStamp
+	stamp := 0
+	for c := range cStamp {
+		cStamp[c] = 0
+	}
 	for i := 0; i < m; i++ {
 		rowActive[i] = true
-		rb.insert(i, len(rCol[i]))
+		rowCnt[i] = len(rCol[i])
+		rb.insert(i, rowCnt[i])
 	}
 	for c := 0; c < m; c++ {
 		colActive[c] = true
@@ -268,16 +284,53 @@ func (f *Factor) factorizeMarkowitz(m int, cols ColumnFunc) *Singularity {
 		cMax[c], cValid[c] = mx, true
 		return mx
 	}
-	// removeFromRow drops column c from the pattern of row i.
-	removeFromRow := func(i, c int) {
-		ri := rCol[i]
-		for p, cc := range ri {
-			if cc == c {
-				last := len(ri) - 1
-				ri[p] = ri[last]
-				rCol[i] = ri[:last]
-				return
+	// inColumn reports whether active row i is in the pattern of column c.
+	inColumn := func(i, c int) bool {
+		for _, ii := range cRow[c] {
+			if ii == i {
+				return true
 			}
+		}
+		return false
+	}
+	// compactRow keeps the live entries of row i: active columns that
+	// still have row i, each once.
+	compactRow := func(i int) {
+		stamp++
+		ri := rCol[i]
+		n := 0
+		for _, cc := range ri {
+			if !colActive[cc] || cStamp[cc] == stamp || !inColumn(i, cc) {
+				continue
+			}
+			cStamp[cc] = stamp
+			ri[n] = cc
+			n++
+		}
+		rCol[i] = ri[:n]
+		rowCnt[i] = n
+	}
+	// removeFromRow records that column c left row i (its entry becomes
+	// stale: c is eliminated or the entry was dropped).
+	// Short rows without stale entries keep the exact removal (same row
+	// order, hence the same pivot choices, as before lazy removal).
+	removeFromRow := func(i, c int) {
+		rowCnt[i]--
+		ri := rCol[i]
+		if len(ri) == rowCnt[i]+1 && len(ri) <= 64 {
+			for p, cc := range ri {
+				if cc == c {
+					last := len(ri) - 1
+					ri[p] = ri[last]
+					rCol[i] = ri[:last]
+					return
+				}
+			}
+			rowCnt[i]++ // not found (cannot happen): keep the count consistent
+			return
+		}
+		if len(ri) > 2*rowCnt[i]+16 {
+			compactRow(i)
 		}
 	}
 
@@ -327,7 +380,7 @@ func (f *Factor) factorizeMarkowitz(m int, cols ColumnFunc) *Singularity {
 					if a < u*mx {
 						continue
 					}
-					cost := float64(len(rCol[i])-1) * n1
+					cost := float64(rowCnt[i]-1) * n1
 					if cost < bestCost || (cost == bestCost && a > bestAbs) {
 						bestR, bestC, bestP, bestCost, bestAbs = i, c, p, cost, a
 					}
@@ -341,6 +394,9 @@ func (f *Factor) factorizeMarkowitz(m int, cols ColumnFunc) *Singularity {
 			for i := rb.head[kk]; k <= rowSearchMax && i >= 0; i = rb.next[i] {
 				ki := float64(k - 1)
 				for _, c := range rCol[i] {
+					if !colActive[c] {
+						continue // stale entry
+					}
 					cost := ki * float64(colCount[c]-1)
 					if cost > bestCost {
 						continue
@@ -430,10 +486,12 @@ func (f *Factor) factorizeMarkowitz(m int, cols ColumnFunc) *Singularity {
 				}
 			}
 		} else {
+			stamp++
 			for _, cc := range rCol[r] {
-				if cc == c {
-					continue
+				if cc == c || !colActive[cc] || cStamp[cc] == stamp {
+					continue // pivot column, stale entry or duplicate
 				}
+				cStamp[cc] = stamp
 				cr, cv := cRow[cc], cVal[cc]
 				for p, i := range cr {
 					if i == r {
@@ -476,6 +534,7 @@ func (f *Factor) factorizeMarkowitz(m int, cols ColumnFunc) *Singularity {
 					cr = append(cr, i)
 					cv = append(cv, dv)
 					rCol[i] = append(rCol[i], cc)
+					rowCnt[i]++
 				}
 			}
 			// unscatter and drop tiny entries
@@ -495,7 +554,7 @@ func (f *Factor) factorizeMarkowitz(m int, cols ColumnFunc) *Singularity {
 			cb.move(cc, n)
 		}
 		for _, i := range lRows {
-			rb.move(i, len(rCol[i]))
+			rb.move(i, rowCnt[i])
 		}
 		f.lStart = append(f.lStart, len(f.lIdx))
 	}

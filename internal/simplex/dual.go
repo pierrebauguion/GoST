@@ -22,6 +22,53 @@ type ratioCand struct {
 	abs   float64 // |alpha_j|
 }
 
+// sortRatio sorts candidates by increasing ratio.
+func sortRatio(c []ratioCand) {
+	sort.Slice(c, func(a, b int) bool { return c[a].ratio < c[b].ratio })
+}
+
+// selectRatio reorders c so that c[:k] holds k smallest ratios (in any
+// order) and c[k:] the others (Hoare quickselect, median-of-three pivot;
+// 0 < k < len(c)).
+func selectRatio(c []ratioCand, k int) {
+	lo, hi := 0, len(c)-1
+	for hi > lo {
+		mid := lo + (hi-lo)/2
+		a, b, d := c[lo].ratio, c[mid].ratio, c[hi].ratio
+		piv := b
+		if (a <= b) == (b <= d) {
+			piv = b
+		} else if (b <= a) == (a <= d) {
+			piv = a
+		} else {
+			piv = d
+		}
+		i, j := lo, hi
+		for i <= j {
+			for c[i].ratio < piv {
+				i++
+			}
+			for c[j].ratio > piv {
+				j--
+			}
+			if i <= j {
+				c[i], c[j] = c[j], c[i]
+				i++
+				j--
+			}
+		}
+		// c[lo..j] ≤ piv ≤ c[i..hi]
+		switch {
+		case k <= j:
+			hi = j
+		case k >= i:
+			lo = i
+		default:
+			return
+		}
+	}
+}
+
 // dualSimplex runs the bounded dual simplex from a dual feasible basis.
 // It returns Optimal (primal feasible), Infeasible, Cutoff, IterLimit,
 // TimeLimit, Numerical, or Unknown when dual feasibility is lost and the
@@ -208,27 +255,49 @@ func (lp *LP) dualSimplex() Status {
 					cands = append(cands, ratioCand{j, 0, math.Abs(a) * 1e3}) // prefer free vars
 				}
 			}
-			// BFRT: pass breakpoints in increasing ratio order using
-			// repeated selection (cheap when few flips happen; sort if many).
+			// BFRT: pass breakpoints in increasing ratio order. They are
+			// ordered by blocks: the next block of the smallest remaining
+			// ratios is selected in O(remaining) (quickselect) and sorted;
+			// block sizes double (1, 2, 4, …), so f flips cost about
+			// O(n·log f + f·log f) instead of a full sort or f selections.
+			// With at most 512 candidates, the former scheme is kept (up to
+			// 32 selections, then a sort): same choices as before.
 			slope = delta
 			flips = flips[:0]
 			start = 0
 			sorted = false
+			blockEnd, block := 0, 1
+			if len(cands) <= 512 {
+				blockEnd = len(cands) // few candidates: selection, then sort (below)
+			}
 			for start < len(cands) {
-				if !sorted {
-					if start >= 32 {
-						rest := cands[start:]
-						sort.Slice(rest, func(a, b int) bool { return rest[a].ratio < rest[b].ratio })
-						sorted = true
-					} else {
-						mi := start
-						for k := start + 1; k < len(cands); k++ {
-							if cands[k].ratio < cands[mi].ratio {
-								mi = k
+				if len(cands) <= 512 {
+					if !sorted {
+						if start >= 32 {
+							sortRatio(cands[start:])
+							sorted = true
+						} else {
+							mi := start
+							for k := start + 1; k < len(cands); k++ {
+								if cands[k].ratio < cands[mi].ratio {
+									mi = k
+								}
 							}
+							cands[start], cands[mi] = cands[mi], cands[start]
 						}
-						cands[start], cands[mi] = cands[mi], cands[start]
 					}
+				} else if start == blockEnd {
+					rest := cands[start:]
+					if block >= len(rest) {
+						sortRatio(rest)
+						blockEnd = len(cands)
+					} else {
+						selectRatio(rest, block)
+						sortRatio(rest[:block])
+						blockEnd = start + block
+					}
+					block *= 2
+					sorted = blockEnd == len(cands) // cands[start:] fully ordered
 				}
 				c := cands[start]
 				j := c.j

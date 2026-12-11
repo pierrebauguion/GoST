@@ -29,6 +29,7 @@ import (
 	"math"
 	"math/rand"
 	"os"
+	"sort"
 	"strconv"
 
 	"gost"
@@ -119,6 +120,10 @@ func main() {
 		for _, g := range groups {
 			out = append(out, g)
 		}
+		// Map order is random in Go: sort the components (by their
+		// smallest city) so that runs add the same constraints in the
+		// same order and are reproducible.
+		sort.Slice(out, func(a, b int) bool { return out[a][0] < out[b][0] })
 		return out
 	}
 

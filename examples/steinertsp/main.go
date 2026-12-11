@@ -132,6 +132,9 @@ func components(n int, arcs []arc, val func(a int) float64, thr float64) [][]int
 	for _, g := range groups {
 		out = append(out, g)
 	}
+	// Map order is random in Go: sort the components (by their smallest
+	// node) so that runs are reproducible.
+	sort.Slice(out, func(a, b int) bool { return out[a][0] < out[b][0] })
 	return out
 }
 

@@ -2,6 +2,8 @@
 
 Solveur de programmation linéaire en nombres entiers mixtes (MILP), écrit en Go pur, sans dépendance externe.
 
+Le [guide d'utilisation](docs/guide.md) (en anglais) décrit toutes les fonctionnalités, du premier modèle à la génération de colonnes.
+
 ```go
 m := gost.NewModel("production")
 a := m.AddVar(0, gost.Inf, 0, gost.Integer, "chairs")
